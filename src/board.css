@@ -1,0 +1,197 @@
+.chessleaf-board {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1;
+  isolation: isolate;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.chessleaf-board-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  object-fit: fill;
+}
+.chessleaf-square-grid {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  grid-template-rows: repeat(8, 1fr);
+}
+.chessleaf-grid-row {
+  display: contents;
+}
+.chessleaf-square {
+  display: block;
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  min-width: 0;
+  min-height: 0;
+  color: inherit;
+  cursor: default;
+  overflow: visible;
+}
+.chessleaf-square.is-movable {
+  cursor: grab;
+  touch-action: none;
+}
+.chessleaf-square.is-movable:active {
+  cursor: grabbing;
+}
+.chessleaf-square.is-selected {
+  box-shadow: inset 0 0 0 2px #376e9c;
+  background: #83b6d832;
+}
+.chessleaf-square:focus-visible {
+  outline: 3px solid #2869a1;
+  outline-offset: -3px;
+  z-index: 2;
+}
+.chessleaf-piece {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+}
+.chessleaf-legal-mark {
+  position: absolute;
+  width: 23%;
+  height: 23%;
+  left: 38.5%;
+  top: 38.5%;
+  border-radius: 50%;
+  background: #2b659aaa;
+  pointer-events: none;
+}
+.chessleaf-legal-mark.is-capture {
+  width: 82%;
+  height: 82%;
+  left: 9%;
+  top: 9%;
+  border: 3px solid #2b659aaa;
+  background: transparent;
+  box-sizing: border-box;
+}
+.chessleaf-drag-piece {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+  filter: drop-shadow(0 3px 2px #0004);
+}
+.chessleaf-fallback {
+  font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", serif;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: clamp(15px, 5vw, 48px);
+  line-height: 1;
+  color: #111;
+}
+.chessleaf-fallback.is-white {
+  color: #fff;
+  text-shadow:
+    -1px -1px #111,
+    1px -1px #111,
+    -1px 1px #111,
+    1px 1px #111;
+}
+.chessleaf-promotion-scrim {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #16304435;
+  z-index: 8;
+}
+.chessleaf-promotion {
+  width: min(94%, 300px);
+  box-sizing: border-box;
+  background: #fff;
+  border: 1px solid #c7d1d9;
+  border-radius: 8px;
+  padding: 12px;
+  box-shadow: 0 8px 30px #13273830;
+  font:
+    14px/1.4 "Segoe UI",
+    sans-serif;
+  color: #263a4c;
+}
+.chessleaf-promotion > div {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin-top: 8px;
+}
+.chessleaf-promotion > div > button {
+  aspect-ratio: 1;
+  padding: 3px;
+  border: 1px solid #c7d1d9;
+  background: #f3f6f8;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.chessleaf-promotion > div > button:hover,
+.chessleaf-promotion > div > button:focus-visible {
+  background: #deebf4;
+  outline: 2px solid #376e9c;
+}
+.chessleaf-promotion > div > button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.chessleaf-promotion > small {
+  display: block;
+  margin-top: 8px;
+}
+.chessleaf-promotion-cancel {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+.chessleaf-board-error {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  background: #fffe;
+  color: #5b3340;
+  text-align: center;
+  font:
+    13px/1.4 "Segoe UI",
+    sans-serif;
+}
+.chessleaf-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chessleaf-board * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
