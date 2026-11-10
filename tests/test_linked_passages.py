@@ -45,6 +45,7 @@ def test_local_link_is_bound_persisted_and_save_cannot_inject_tree(reader):
     client,book=reader
     result=client.post("/api/books/test/lines/interpret",json=body()).json()
     assert result["source"]=="local" and len(result["moves"])==4
+    assert result["startFen"]==FEN
     assert not result["errors"]
     saved=client.post("/api/books/test/lines",json={"draftId":result["draftId"],"tree":{"moves":[{"uci":"a1a8"}]}})
     assert saved.status_code==200

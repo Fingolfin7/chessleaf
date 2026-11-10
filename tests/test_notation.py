@@ -11,6 +11,7 @@ def test_standard_algebraic_and_attached_move_numbers():
     result = parse_line("1.e4 e5 2.Nf3 Nc6 3.Bb5 a6")
     assert not result["errors"]
     assert uci(result) == ["e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6"]
+    assert result["startFen"] == chess.STARTING_FEN
 
 
 def test_figurines_and_editorial_annotations():

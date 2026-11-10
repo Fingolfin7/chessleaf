@@ -209,5 +209,5 @@ def parse_line(text: str, fen: str = chess.STARTING_FEN) -> dict:
             error(_Token("(", len(text)), "unclosed_variation", "Variation is missing a closing parenthesis.")
         return moves, index
 
-    moves, _ = branch(0, initial)
+    moves, _ = branch(0, initial.copy(stack=False))
     return {"startFen": initial.fen(), "moves": moves, "errors": errors}
