@@ -26,17 +26,16 @@ Updated 2026-11-11. This file records the model-assisted linking iteration follo
 - New provider tests: 22 passing with network mocked; no actual login or real model inference was initiated.
 - Selection tests: 24 passing; actual local OCR verified on generated text and private ignored crop.
 - Frontend linking: 14 mocked desktop/Pixel tests passed, including first action sends raw images without preceding OCR, and no generated transcript is sent as human context.
-- Parent validator/router tests: 22 initially passed; new quote-grounding/duplicate-occurrence/mainline safeguards were added at checkpoint and need their updated run result recorded.
-- Full new Python suite previously passed 71 tests before parent validator/router test additions.
+- Parent validator/router tests: 24 passed after quote-grounding/duplicate-occurrence/mainline safeguards.
+- Full new Python suite passed 96 tests after these changes.
 - Production frontend build passed after latest model-first frontend changes.
 
 ## Next work
 
-1. Run full Python suite, especially `tests/test_line_tree.py` after tightened source evidence. Fix any issues before claiming completion.
-2. Exercise actual local API + frontend passage linking on the private PDF. Model-auth/provider behavior is mocked only; user must explicitly connect their own account before any live inference.
-3. Update README/third-party notices, dependency/launcher installation behavior, and CI to include new linking checks.
-4. Restart the local server if backend files changed after its startup. Current service on port8766 was launched from this chat; it serves built `dist`.
-5. Build, push final implementation, monitor CI, and provide the user clear current limits.
+1. Exercise actual local API + frontend passage linking on the private PDF. Model-auth/provider behavior is mocked only; user must explicitly connect their own account before any live inference.
+2. README/third-party notices, dependency-change launcher installation, and CI linking checks are now updated; verify latest CI result.
+3. Restart the local server if backend files changed after its startup. Current service on port8766 was launched from this chat; it serves built `dist`.
+4. Build, push final implementation, monitor CI, and provide the user clear current limits.
 
 ## Local development
 

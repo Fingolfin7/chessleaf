@@ -32,3 +32,5 @@ SOFTWARE.
 Chessleaf uses React (MIT), Vite (MIT), chess.js (BSD-2-Clause), PyMuPDF/MuPDF (AGPL-3.0 or commercial upstream terms), python-chess (GPL-3.0-or-later), OpenCV (Apache-2.0), ONNX Runtime (MIT), FastAPI (MIT), Uvicorn (BSD-3-Clause), NumPy (BSD-3-Clause), and Pillow (MIT-CMU). Their complete notices are provided by their installed distributions. This prototype's source is distributed under AGPL-3.0-or-later; see LICENSE.
 
 No ownership is claimed over books uploaded by readers or artwork extracted from those books. Those files remain local application data and are excluded from source control.
+
+The optional local passage-reading backup uses RapidOCR ONNX Runtime (Apache-2.0 upstream project, including its packaged OCR model notices) and its installed dependency distributions. Credential protection uses cryptography (Apache-2.0/BSD dual terms) and, on Windows, the operating system's DPAPI. HTTPX supplies provider transport. Consult installed package license/model files for their complete notices.

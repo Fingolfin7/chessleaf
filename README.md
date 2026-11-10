@@ -10,7 +10,7 @@ Requires Python 3.13+ and Node 22+ (tested with Python 3.13 and Node 25). From t
 .\run.ps1
 ```
 
-The launcher creates its Python environment, installs dependencies, builds the reader, and serves it at http://localhost:8766. Open a PDF, EPUB, or DRM-free MOBI with **Open a book**. Uploads are limited to 100 MB. Books and generated assets stay in this computer's ignored `.chessleaf` directory; no external recognition service is used. A server instance has one shared local library, without user accounts; run it on your own computer or trusted network.
+The launcher creates its Python environment, installs or updates dependencies, builds the reader, and serves it at http://localhost:8766. Open a PDF, EPUB, or DRM-free MOBI with **Open a book**. Uploads are limited to 100 MB. Books and generated assets stay in this computer's ignored `.chessleaf` directory. Diagram recognition and backup OCR run locally. If you connect a model and ask it to read a passage, only the selected image crops, human-entered context, and printed starting position are sent to that provider. A server instance has one shared local library, without user accounts; run it on your own computer or trusted network.
 
 To open a particular local book initially:
 
@@ -35,6 +35,19 @@ Visit `http://<computer-wifi-ip>:8766` on the phone. Network/client isolation an
 - In-place legal chess moves, captures, explicit promotion choice when matching artwork is available, undo, reset, keyboard controls, and enlargement without losing the position.
 - Exact original diagram image before moving and after reset. After a move, reconstructed backgrounds and transparent scanned piece cutouts maintain the book's style.
 - **Follow a line** reads pasted notation excerpts in algebraic, figurine, and common English descriptive notation (`P-K4`, `Kt-KB3`, captures, castling, promotion). Verified main lines and parenthesized variations are clickable. Ambiguities stop that branch rather than being guessed.
+- **Link passage** lets you select up to eight ordered rectangular regions with a mouse or finger, review a transcription and branching move tree, and save its association to the printed diagram. Saved highlights reopen the linked moves; the docked navigator remains available with an enlarged board.
+
+## Model-first passage reading
+
+Open **Settings** and choose **ChatGPT / Codex** or **OpenAI API key**. Complete device-code sign-in yourself, or enter your own API key. Save your connection choice and model name (default `gpt-6-luna`). Availability depends on the chosen account/provider; a name in settings does not establish entitlement. This adapts AutumnWeb's connection flow, with independent Chessleaf credentials.
+
+Select a diagram, choose **Link passage**, draw around the associated text, and choose **Review passage**. With a connected provider, the original image crops go directly to the model; there is no intermediate OCR pass. Only text you actually type/edit is included as extra context. The returned transcription remains visible and editable before saving.
+
+The server independently checks the graph, exact source-move fragments, distinct printed occurrences, and move legality from the printed position. Every resulting FEN is computed locally; a model cannot supply replacement positions. Rejected moves and descendants are withheld. Ambiguous mainline groups are withheld rather than ordered arbitrarily. These checks do not prove a model transcribed a scan faithfully, so compare the review with the original passage.
+
+If the request fails, the selected connection is unavailable, or you choose **Use local backup**, RapidOCR and the deterministic parser run locally. No alternate paid provider is selected automatically. Local OCR is slower and figurines are often misread; edit the transcription or paste the notation when necessary. The first OCR run initializes packaged local models without downloading models at request time.
+
+Provider credentials are encrypted on the server (Windows DPAPI; a private Fernet key on other systems) and are never returned to the browser. Model/settings routes require a separate paired-browser token. Open Settings from `localhost` on the laptop to get the pairing code; enter it in Settings on your phone. This grants that browser access to the configured model connection. The phone keeps this pairing token in session storage, not the API key or OAuth tokens.
 
 ## Current limits
 
@@ -42,7 +55,7 @@ This is the artwork/interaction proof, not a finished universal chess OCR reader
 
 Whose turn it is is inferred only when check establishes it; otherwise White is a starting assumption and the **To move** control must match the book. Castling rights and en passant are not recovered from static diagrams. Piece cutouts can retain scan artefacts. Matching art is pooled across the current page; a promotion requiring unseen artwork is blocked with an explanation.
 
-Notation parsing currently starts from text you paste. Automatic OCR of the scanned commentary, linking variations across columns/pages, whole-book artwork collection, engine analysis, and cloud/device sync are future work. EPUB/MOBI use a stable rendered layout in this prototype rather than adjustable reader typography. Protected files are unsupported.
+Source association is manual: choose the diagram and select the related passages in reading order. Automatic whole-book association, semantic matching across distant pages, whole-book artwork collection, engine analysis, and cloud/device sync are future work. The local parser is conservative and cannot reliably infer prose-based jumps to earlier positions. EPUB/MOBI use a stable rendered layout in this prototype rather than adjustable reader typography. Protected files are unsupported. Authentication and provider transports have mocked coverage; a real account login/model inference still needs user testing.
 
 ## Development and checks
 
@@ -52,6 +65,7 @@ Notation parsing currently starts from text you paste. Automatic OCR of the scan
 npm run build
 npx playwright test --config playwright.board.config.ts
 npx playwright test --config playwright.reader.config.ts
+npx playwright test --config playwright.linking.config.ts
 ```
 
 Reader end-to-end tests use `CHESSLEAF_TEST_BOOK` when available and otherwise skip the private-book checks. No test book or extracted book artwork is included in source control. The board component tests use synthetic test artwork.

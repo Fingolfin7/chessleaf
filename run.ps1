@@ -4,8 +4,13 @@ Set-Location -LiteralPath $PSScriptRoot
 if (-not (Test-Path -LiteralPath '.venv\Scripts\python.exe')) {
     python -m venv .venv
     if ($LASTEXITCODE -ne 0) { throw 'Python environment could not be created.' }
+}
+$requirementsHash = (Get-FileHash -LiteralPath 'requirements.txt' -Algorithm SHA256).Hash
+$requirementsStamp = '.venv\chessleaf-requirements.sha256'
+if (-not (Test-Path -LiteralPath $requirementsStamp) -or (Get-Content -Raw -LiteralPath $requirementsStamp).Trim() -ne $requirementsHash) {
     & '.\.venv\Scripts\python.exe' -m pip install -r requirements.txt
     if ($LASTEXITCODE -ne 0) { throw 'Python dependencies could not be installed.' }
+    Set-Content -LiteralPath $requirementsStamp -Value $requirementsHash
 }
 if (-not (Test-Path -LiteralPath 'node_modules')) {
     npm ci
