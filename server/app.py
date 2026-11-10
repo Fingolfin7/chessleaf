@@ -181,6 +181,11 @@ def parse_notation(request:NotationRequest):
     except ValueError as exc: raise HTTPException(400,str(exc)) from exc
 
 
+from .ai_provider import create_ai_router
+from .linked_passages import create_passage_router
+app.include_router(create_ai_router(DATA))
+app.include_router(create_passage_router(DATA, book_directory, process_page))
+
 # Register API first; the Vite build provides the installable browser frontend.
 if (ROOT/"dist").is_dir():
     app.mount("/",StaticFiles(directory=ROOT/"dist",html=True),name="frontend")

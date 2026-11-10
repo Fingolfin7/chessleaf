@@ -1,0 +1,119 @@
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #182b37b8;
+  padding: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.settings-dialog {
+  width: 100%;
+  max-width: 540px;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  background: #f8fafb;
+  border-radius: 12px;
+  padding: 24px;
+  box-shadow: 0 20px 90px #0004;
+}
+.settings-dialog header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+.settings-dialog h2 {
+  margin: 0;
+  font-size: 22px;
+}
+.settings-dialog h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.settings-dialog p {
+  color: #637780;
+  font-size: 13px;
+  margin: 8px 0 14px;
+}
+.settings-dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 14px 0;
+}
+.settings-dialog input,
+.settings-dialog select {
+  width: 100%;
+  border: 1px solid #c9d3d8;
+  border-radius: 6px;
+  padding: 9px 10px;
+  background: white;
+  color: #24363f;
+  font-weight: 400;
+  min-width: 0;
+}
+.settings-section {
+  border-top: 1px solid #d9e1e5;
+  margin-top: 18px;
+  padding-top: 16px;
+}
+.settings-dialog .settings-error {
+  color: #8d3442;
+  padding: 10px;
+  background: #faecee;
+  border-radius: 6px;
+}
+.settings-dialog .settings-notice {
+  color: #285e60;
+  padding: 10px;
+  background: #e2eeee;
+  border-radius: 6px;
+}
+.settings-save {
+  width: 100%;
+  margin-top: 10px;
+}
+.settings-section summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.login-instructions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.login-instructions code {
+  font-size: 22px;
+  letter-spacing: 2px;
+  background: white;
+  border: 1px solid #c9d3d8;
+  padding: 8px 14px;
+  border-radius: 6px;
+}
+@media (max-width: 700px) {
+  .settings-backdrop {
+    padding: 12px;
+  }
+  .settings-dialog {
+    padding: 18px;
+    max-height: calc(100dvh - 24px);
+  }
+  .topbar-actions {
+    gap: 6px;
+  }
+  .topbar-actions > button {
+    font-size: 12px;
+    padding: 7px 10px;
+  }
+}

@@ -1,0 +1,168 @@
+"""Reader source anchors and server-validated, reviewable passage drafts."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import threading
+import time
+from typing import Callable, Literal
+
+import chess
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from .ai_provider import AIProviderError, get_settings, interpret_selection, require_ai_session
+from .line_tree import parse_local_excerpt, validate_model_tree
+from .selection import crop_selection
+
+_LOCK = threading.RLock()
+
+
+class InterpretRequest(BaseModel):
+    diagramId: str = Field(min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
+    boardPage: int = Field(ge=0, le=10000)
+    sourcePage: int = Field(ge=0, le=10000)
+    rects: list[list[float]] = Field(default_factory=list, max_length=8)
+    text: str | None = Field(default=None, max_length=20000)
+    fen: str = Field(max_length=200)
+    mode: Literal["auto", "local", "model"] = "local"
+
+
+class SaveRequest(BaseModel):
+    draftId: str = Field(min_length=20, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
+
+
+def _write_json(path: Path, data):
+    temporary = path.with_name(path.name + "." + secrets.token_hex(8) + ".tmp")
+    try:
+        with temporary.open("w", encoding="utf-8") as stream:
+            json.dump(data, stream, ensure_ascii=False)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def create_passage_router(data_dir: Path, book_directory: Callable, process_page: Callable) -> APIRouter:
+    router = APIRouter(prefix="/api/books/{book_id}/lines", tags=["Linked passages"])
+
+    @router.post("/interpret")
+    def read_passage(book_id: str, body: InterpretRequest, request: Request):
+        directory = book_directory(book_id)
+        board_page = process_page(book_id, body.boardPage)
+        diagram = next((d for d in board_page["boards"] if d["id"] == body.diagramId), None)
+        if diagram is None:
+            raise HTTPException(404, "The selected diagram is not on that page. Select it again.")
+        try:
+            board = chess.Board(body.fen)
+            printed = chess.Board(diagram["fen"])
+            if not board.is_valid() or board.board_fen() != printed.board_fen():
+                raise ValueError("Starting position mismatch")
+            # The user may choose whose turn it is, but unseen move-history
+            # rights cannot be smuggled into the source-linked starting state.
+            if board.castling_rights or board.ep_square is not None:
+                raise ValueError("Unverified history")
+        except ValueError:
+            raise HTTPException(400, "Use the printed diagram and check whose turn it is before linking a passage.") from None
+        source_page = process_page(book_id, body.sourcePage)
+        warnings = []
+        text = body.text
+        images = []
+        rects = []
+        want_model = body.mode in ("model", "auto")
+        settings = None
+        if want_model:
+            require_ai_session(request, data_dir)
+            settings = get_settings(data_dir)
+        model_ready = bool(want_model and settings and settings["provider"] != "local")
+        if body.rects:
+            try:
+                crop = crop_selection(directory / "assets" / f"page-{body.sourcePage}.png",
+                    body.rects, source_page["width"], source_page["height"], ocr=text is None and not model_ready)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
+            images = crop["images"]
+            rects = [[round(r[0] * source_page["width"]), round(r[1] * source_page["height"]),
+                      round(r[2] * source_page["width"]), round(r[3] * source_page["height"])] for r in crop["rects"]]
+            warnings.extend(crop["warnings"])
+            if text is None:
+                text = crop["text"]
+        text = text or ""
+        if not body.rects and not text.strip():
+            raise HTTPException(400, "Highlight a passage or paste the book's moves first.")
+        if len(text) > 20000:
+            raise HTTPException(400, "Select a shorter passage.")
+        source = "local"
+        tree = None
+        if want_model:
+            # Do not let an unpaired LAN visitor spend a stored account's quota.
+            if settings["provider"] != "local":
+                try:
+                    raw = interpret_selection(data_dir, board.fen(), text, images)
+                    tree = validate_model_tree(raw, board.fen())
+                    source = settings["provider"]
+                    warnings.append("Moves were checked for legality. Review the transcription and branch points against the highlighted passage before saving.")
+                except (AIProviderError, ValueError) as exc:
+                    explanation = exc.message if isinstance(exc, AIProviderError) else str(exc)
+                    warnings.append(f"AI reading was unavailable or could not be validated. Using local reading. {explanation}")
+            else:
+                warnings.append("No AI connection is selected. Using local reading.")
+        if tree is None:
+            if model_ready and not text.strip() and body.rects:
+                # Vision is primary. Only invoke local OCR after a failed model
+                # request, never as an intermediary to the model's reading.
+                fallback = crop_selection(directory / "assets" / f"page-{body.sourcePage}.png",
+                    body.rects, source_page["width"], source_page["height"], ocr=True)
+                text = fallback["text"]
+                warnings.extend(fallback["warnings"])
+            tree = parse_local_excerpt(text, board.fen())
+            warnings.append("Local reading follows the notation's printed order. Check OCR, prose, and where each variation starts; edit the text if needed.")
+            if not text.strip():
+                warnings.append("No text could be read locally. Paste the passage, or connect an image-capable model in Settings.")
+        # All positional state in this tree is computed locally. A client saves
+        # only this opaque draft id, never a replacement FEN or fabricated tree.
+        draft_id = secrets.token_urlsafe(24)
+        draft = {"id": draft_id, "diagramId": body.diagramId, "boardPage": body.boardPage,
+                 "sourcePage": body.sourcePage, "rects": rects,
+                 "text": tree["transcript"], "tree": tree, "source": source,
+                 "warnings": warnings, "createdAt": time.time()}
+        drafts = directory / "drafts"
+        with _LOCK:
+            drafts.mkdir(exist_ok=True)
+            # Keep previews bounded; completed source links live separately.
+            existing = sorted(drafts.glob("*.json"), key=lambda p:p.stat().st_mtime)
+            for old in existing[:-39]:
+                old.unlink(missing_ok=True)
+            _write_json(drafts / f"{draft_id}.json", draft)
+        return {**tree, "source": source, "warnings": warnings, "draftId": draft_id,
+                "linkDraft": {"id": draft_id}}
+
+    @router.get("")
+    def list_links(book_id: str, sourcePage: int | None = None):
+        directory = book_directory(book_id)
+        with _LOCK:
+            links = json.loads((directory / "lines.json").read_text(encoding="utf-8")) if (directory / "lines.json").exists() else []
+        return {"links": [link for link in links if sourcePage is None or link["sourcePage"] == sourcePage]}
+
+    @router.post("")
+    def save_link(book_id: str, body: SaveRequest):
+        directory = book_directory(book_id)
+        path = directory / "drafts" / f"{body.draftId}.json"
+        with _LOCK:
+            if not path.is_file():
+                raise HTTPException(404, "This passage preview expired. Read it again before saving.")
+            draft = json.loads(path.read_text(encoding="utf-8"))
+            if time.time() - draft["createdAt"] > 24 * 3600:
+                raise HTTPException(410, "This passage preview expired. Read it again before saving.")
+            if not draft["tree"]["moves"]:
+                raise HTTPException(400, "No verified moves are available to save. Edit the passage and read it again.")
+            store = directory / "lines.json"
+            links = json.loads(store.read_text(encoding="utf-8")) if store.exists() else []
+            if any(link["id"] == draft["id"] for link in links):
+                return next(link for link in links if link["id"] == draft["id"])
+            links.append(draft)
+            _write_json(store, links)
+            return draft
+    return router

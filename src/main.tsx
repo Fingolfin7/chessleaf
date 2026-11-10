@@ -7,6 +7,25 @@ import {
   type BoardStatus,
 } from "./Board";
 import "./style.css";
+import { Settings } from "./Settings";
+import {
+  capturePairingFragment,
+  localSettings,
+  sessionRequest,
+  isLocalDesktop,
+  storedSession,
+  type AISettings,
+} from "./ai";
+import {
+  SourceSelection,
+  type SourceRect,
+  type SourceLink,
+  type InterpretedLine,
+  type LineMove,
+} from "./SourceSelection";
+import { PassagePanel } from "./PassagePanel";
+
+capturePairingFragment();
 
 type Book = {
   id: string;
@@ -25,17 +44,8 @@ type Page = {
   })[];
   warnings?: string[];
 };
-type Move = {
-  token: string;
-  san: string;
-  uci: string;
-  fen: string;
-  variations?: { startFen: string; moves: Move[] }[];
-};
-type ParsedLine = {
-  moves: Move[];
-  errors: unknown[];
-  startFen: string;
+type Move = LineMove;
+type ParsedLine = InterpretedLine & {
   diagramId: string;
   context: string;
 };
@@ -63,6 +73,16 @@ function App() {
     [line, setLine] = useState(""),
     [parsed, setParsed] = useState<ParsedLine | null>(null),
     [lineError, setLineError] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false),
+    [settings, setSettings] = useState<AISettings>(localSettings);
+  const [sourceOpen, setSourceOpen] = useState(false),
+    [selecting, setSelecting] = useState(false),
+    [rects, setRects] = useState<SourceRect[]>([]);
+  const [sourceLinks, setSourceLinks] = useState<SourceLink[]>([]),
+    [selectedLink, setSelectedLink] = useState<SourceLink | null>(null);
+  const [sourceStartFen, setSourceStartFen] = useState(""),
+    [extractRequest, setExtractRequest] = useState(0),
+    [passageVersion, setPassageVersion] = useState(0);
   const handles = useRef<Record<string, BoardHandle | null>>({}),
     upload = useRef<HTMLInputElement>(null),
     fileSeq = useRef(0),
@@ -93,6 +113,10 @@ function App() {
       setParsed(null);
       setLineError("");
       setLine("");
+      setSourceOpen(false);
+      setSelecting(false);
+      setRects([]);
+      setSelectedLink(null);
     }
     setActive(id);
   }
@@ -121,6 +145,11 @@ function App() {
     setStatuses({});
     setParsed(null);
     setLineOpen(false);
+    setSourceOpen(false);
+    setSelecting(false);
+    setRects([]);
+    setSourceLinks([]);
+    setSelectedLink(null);
     handles.current = {};
     request<Page>(`/api/books/${book.id}/pages/${index}`, {
       signal: controller.signal,
@@ -134,6 +163,23 @@ function App() {
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false);
+      });
+    return () => controller.abort();
+  }, [book, index]);
+  useEffect(() => {
+    if (!book) return;
+    const controller = new AbortController();
+    request<{ links: SourceLink[] }>(
+      `/api/books/${book.id}/lines?sourcePage=${index}`,
+      { signal: controller.signal },
+    )
+      .then((result) =>
+        setSourceLinks(
+          result.links.filter((link) => link.sourcePage === index),
+        ),
+      )
+      .catch(() => {
+        /* The reader also works with books that have no saved passages. */
       });
     return () => controller.abort();
   }, [book, index]);
@@ -214,6 +260,62 @@ function App() {
         setLineError((e as Error).message);
     }
   }
+  function newPassage() {
+    if (!active) return;
+    if (isLocalDesktop() || storedSession())
+      sessionRequest<AISettings>("/api/ai/settings")
+        .then(setSettings)
+        .catch(() => {});
+    const fields = (activeDiagram?.fen ?? "").split(" ");
+    if (fields.length >= 4) {
+      fields[1] = current?.turn ?? fields[1];
+      fields[3] = "-";
+    }
+    setSourceStartFen(fields.join(" "));
+    setSelectedLink(null);
+    setRects([]);
+    setExtractRequest(0);
+    setPassageVersion((n) => n + 1);
+    setSourceOpen(true);
+    setSelecting(true);
+    setLineOpen(false);
+    setExpanded(false);
+    setParsed(null);
+    setLineError("");
+    requestAnimationFrame(() =>
+      document
+        .querySelector(".book-page")
+        ?.scrollIntoView({ block: "start", behavior: "instant" }),
+    );
+  }
+  function openSource(link: SourceLink) {
+    if (!book || !page?.boards.some((diagram) => diagram.id === link.diagramId))
+      return;
+    if (isLocalDesktop() || storedSession())
+      sessionRequest<AISettings>("/api/ai/settings")
+        .then(setSettings)
+        .catch(() => {});
+    setActive(link.diagramId);
+    setSelectedLink(link);
+    setRects(link.rects);
+    setSourceStartFen(link.tree.startFen);
+    setSourceOpen(true);
+    setSelecting(false);
+    setLineOpen(false);
+    setExpanded(false);
+    setExtractRequest(0);
+    setLineError("");
+    setParsed({
+      ...link.tree,
+      diagramId: link.diagramId,
+      context: `${book.id}:${index}:${link.diagramId}`,
+    });
+    requestAnimationFrame(() =>
+      document
+        .querySelector(".passage-panel")
+        ?.scrollIntoView({ block: "center", behavior: "instant" }),
+    );
+  }
   function playSequence(sequence: Move[]) {
     if (
       !active ||
@@ -249,6 +351,10 @@ function App() {
           type="button"
           onClick={() => playSequence([...prefix, ...moves.slice(0, i + 1)])}
           title={m.token}
+          className={
+            current?.fen === m.fen ? "passage-move-current" : undefined
+          }
+          aria-current={current?.fen === m.fen ? "step" : undefined}
         >
           {m.san}
         </button>
@@ -269,9 +375,14 @@ function App() {
           <img src="/leaf.svg" alt="" />
           Chessleaf<span className="prototype">First edition</span>
         </a>
-        <button className="open-book" onClick={() => upload.current?.click()}>
-          Open a book <span aria-hidden="true">↗</span>
-        </button>
+        <div className="topbar-actions">
+          <button type="button" onClick={() => setSettingsOpen(true)}>
+            Settings
+          </button>
+          <button className="open-book" onClick={() => upload.current?.click()}>
+            Open a book <span aria-hidden="true">↗</span>
+          </button>
+        </div>
         <input
           ref={upload}
           type="file"
@@ -280,7 +391,9 @@ function App() {
           onChange={(e) => importBook(e.target.files?.[0])}
         />
       </header>
-      <main className={active ? "has-active-diagram" : ""}>
+      <main
+        className={`${active ? "has-active-diagram" : ""} ${sourceOpen && parsed ? "has-source-line" : ""}`}
+      >
         {book && (
           <section className="reader-heading" aria-label="Book navigation">
             <div className="book-heading">
@@ -369,6 +482,53 @@ function App() {
                   : "Use the arrows to keep reading."}
               </span>
             </div>
+            {selecting && (
+              <div
+                className="selection-toolbar"
+                role="region"
+                aria-label="Passage selection controls"
+              >
+                <div>
+                  <strong>Drag around the passage</strong>
+                  <p>
+                    {rects.length} area{rects.length === 1 ? "" : "s"} selected.
+                    {rects.length >= 8
+                      ? " Up to 8 areas can be linked at once."
+                      : " Select columns separately, in reading order."}
+                  </p>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => {
+                      setSelecting(false);
+                      if (rects.length) setExtractRequest((n) => n + 1);
+                      requestAnimationFrame(() =>
+                        document
+                          .querySelector(".passage-panel")
+                          ?.scrollIntoView({
+                            block: "center",
+                            behavior: "instant",
+                          }),
+                      );
+                    }}
+                  >
+                    Review passage
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelecting(false);
+                      setSourceOpen(false);
+                      setRects([]);
+                    }}
+                  >
+                    Cancel selection
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="page-desk">
               <div
                 className="book-page"
@@ -426,10 +586,24 @@ function App() {
                     </section>
                   </React.Fragment>
                 ))}
+                <SourceSelection
+                  width={page.width}
+                  height={page.height}
+                  selecting={selecting}
+                  rects={sourceOpen ? rects : []}
+                  onAdd={(rect) =>
+                    setRects((previous) =>
+                      previous.length < 8 ? [...previous, rect] : previous,
+                    )
+                  }
+                  links={sourceLinks}
+                  onOpen={openSource}
+                  selectedLink={selectedLink?.id}
+                />
               </div>
             </div>
             <section
-              className={`study-bar ${active ? "is-docked" : ""} ${expanded ? "over-modal" : ""}`}
+              className={`study-bar ${active ? "is-docked" : ""} ${expanded ? "over-modal" : ""} ${sourceOpen && parsed ? "has-line" : ""}`}
               aria-label="Diagram controls"
             >
               {active ? (
@@ -458,6 +632,13 @@ function App() {
                             handles.current[active]?.setTurn(
                               e.target.value as "w" | "b",
                             );
+                          if (active && sourceOpen)
+                            setSourceStartFen((previous) => {
+                              const fields = previous.split(" ");
+                              fields[1] = e.target.value;
+                              fields[3] = "-";
+                              return fields.join(" ");
+                            });
                           setParsed(null);
                         }}
                       >
@@ -474,7 +655,7 @@ function App() {
                     <button
                       onClick={() => {
                         if (active) handles.current[active]?.reset();
-                        setParsed(null);
+                        if (!sourceOpen) setParsed(null);
                       }}
                     >
                       Reset
@@ -486,10 +667,21 @@ function App() {
                       className={lineOpen ? "selected" : ""}
                       onClick={() => {
                         setLineOpen((x) => !x);
+                        setSourceOpen(false);
+                        setSelecting(false);
+                        setRects([]);
+                        setSelectedLink(null);
                         if (expanded) setExpanded(false);
                       }}
                     >
                       Follow a line
+                    </button>
+                    <button
+                      type="button"
+                      className={sourceOpen ? "selected" : ""}
+                      onClick={newPassage}
+                    >
+                      Link passage
                     </button>
                   </div>
                 </>
@@ -513,6 +705,18 @@ function App() {
                     ))}
                   </div>
                 </>
+              )}
+              {sourceOpen && parsed && !!parsed.moves.length && (
+                <div
+                  className="study-line-navigation"
+                  role="group"
+                  aria-label="Linked move navigation"
+                >
+                  <button type="button" onClick={() => playSequence([])}>
+                    Start
+                  </button>
+                  {moveButtons(parsed.moves)}
+                </div>
               )}
             </section>
             {active && lineOpen && !expanded && (
@@ -550,6 +754,75 @@ function App() {
                 )}
               </form>
             )}
+            {active && sourceOpen && book && (
+              <PassagePanel
+                key={`${book.id}:${index}:${active}:${selectedLink?.id ?? passageVersion}`}
+                bookId={book.id}
+                boardPage={index}
+                sourcePage={index}
+                diagramId={active}
+                startFen={sourceStartFen}
+                rects={rects}
+                onRectsChange={setRects}
+                selecting={selecting}
+                onSelect={() => {
+                  setSelecting(true);
+                  requestAnimationFrame(() =>
+                    document
+                      .querySelector(".book-page")
+                      ?.scrollIntoView({ block: "start", behavior: "instant" }),
+                  );
+                }}
+                extractRequest={extractRequest}
+                settings={settings}
+                onSettings={() => setSettingsOpen(true)}
+                initialLink={selectedLink}
+                pageImageUrl={page.imageUrl}
+                pageWidth={page.width}
+                pageHeight={page.height}
+                onResult={(value) => {
+                  setParsed({
+                    ...value,
+                    diagramId: active,
+                    context: contextRef.current,
+                  });
+                  setLineError("");
+                }}
+                onInvalidate={() => setParsed(null)}
+                onSaved={(link) => {
+                  setSourceLinks((previous) => [
+                    ...previous.filter((item) => item.id !== link.id),
+                    link,
+                  ]);
+                }}
+                onClose={() => {
+                  setSourceOpen(false);
+                  setSelecting(false);
+                  setRects([]);
+                  setSelectedLink(null);
+                }}
+              >
+                {parsed && (
+                  <div className="move-list">{moveButtons(parsed.moves)}</div>
+                )}
+              </PassagePanel>
+            )}
+            {!!sourceLinks.length && (
+              <section className="saved-passages" aria-label="Saved passages">
+                <span>Linked passages on this page</span>
+                <div>
+                  {sourceLinks.map((link, i) => (
+                    <button
+                      type="button"
+                      key={link.id}
+                      onClick={() => openSource(link)}
+                    >
+                      Passage {i + 1}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
             {!!recognitionNotes.length && (
               <details className="recognition-notes">
                 <summary>About this page’s recognition</summary>
@@ -569,6 +842,12 @@ function App() {
         <span>Chess books, brought to life.</span>
         <span>Chessleaf 0.1</span>
       </footer>
+      {settingsOpen && (
+        <Settings
+          onClose={() => setSettingsOpen(false)}
+          onChange={setSettings}
+        />
+      )}
     </div>
   );
 }
