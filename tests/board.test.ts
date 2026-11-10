@@ -18,13 +18,13 @@ test("tap moves legally, refuses an illegal move, and resets the exact scan", as
   await square(page, "e2").tap();
   await square(page, "e4").tap();
   await expect(square(page, "e4")).toHaveAccessibleName("e4 white pawn");
-  expect((await status(page)).moves).toEqual(["e4"]);
+  await expect.poll(async () => (await status(page)).moves).toEqual(["e4"]);
   expect(
     await page.locator(".chessleaf-board-image").getAttribute("src"),
   ).not.toBe(original);
   await square(page, "d3").tap();
   await square(page, "d6").tap();
-  expect((await status(page)).moves).toEqual(["e4"]);
+  await expect.poll(async () => (await status(page)).moves).toEqual(["e4"]);
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(page.locator(".chessleaf-board-image")).toHaveAttribute(
     "src",
@@ -47,7 +47,7 @@ test("drag moves immediately and undo restores the original image", async ({
   await page.mouse.up();
   await expect(square(page, "e4")).toHaveAccessibleName("e4 white pawn");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  expect((await status(page)).canUndo).toBe(false);
+  await expect.poll(async () => (await status(page)).canUndo).toBe(false);
   await expect(square(page, "e2")).toHaveAccessibleName("e2 white pawn");
 });
 
@@ -58,10 +58,10 @@ test("keyboard plays captures and UCI API plays moves", async ({ page }) => {
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Enter");
   await expect(square(page, "d3")).toHaveAccessibleName("d3 white pawn");
-  expect((await status(page)).moves).toEqual(["exd3"]);
+  await expect.poll(async () => (await status(page)).moves).toEqual(["exd3"]);
   await page.getByRole("button", { name: "Reset", exact: true }).click();
   await page.getByRole("button", { name: "Play UCI", exact: true }).click();
-  expect((await status(page)).moves).toEqual(["e4"]);
+  await expect.poll(async () => (await status(page)).moves).toEqual(["e4"]);
 });
 
 test("promotion uses book sprites and requires an explicit choice", async ({
@@ -89,8 +89,10 @@ test("missing artwork blocks a move without changing the original diagram", asyn
   await square(page, "e2").tap();
   await square(page, "e4").tap();
   await expect(square(page, "e2")).toHaveAccessibleName("e2 white pawn");
-  expect((await status(page)).moves).toEqual([]);
-  expect((await status(page)).message).toContain("artwork");
+  await expect.poll(async () => (await status(page)).moves).toEqual([]);
+  await expect
+    .poll(async () => (await status(page)).message)
+    .toContain("artwork");
 });
 
 test("changing side after moving keeps the reconstructed position visible", async ({
@@ -116,12 +118,15 @@ test("loading a parsed position updates artwork and invalid positions preserve i
     .getByRole("button", { name: "Load position", exact: true })
     .click();
   await expect(square(page, "e4")).toHaveAccessibleName("e4 white pawn");
-  const fen = (await status(page)).fen;
+  const fen = "4k3/8/8/8/4P3/3p4/8/4K3 b - - 0 1";
+  await expect.poll(async () => (await status(page)).fen).toBe(fen);
   await page
     .getByRole("button", { name: "Load invalid position", exact: true })
     .click();
-  expect((await status(page)).fen).toBe(fen);
-  expect((await status(page)).message).toContain("could not be loaded");
+  await expect.poll(async () => (await status(page)).fen).toBe(fen);
+  await expect
+    .poll(async () => (await status(page)).message)
+    .toContain("could not be loaded");
 });
 
 test("flipped orientation preserves coordinates for tap moves", async ({
