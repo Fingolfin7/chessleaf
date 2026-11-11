@@ -2,6 +2,12 @@
 
 Updated 2026-11-11. This file records the model-assisted linking iteration following the first working prototype.
 
+## Product goal
+
+Chessleaf is a chess book reader for desktop and mobile. Play directly on the printed diagrams while keeping the book's pieces, hatching, and page layout. Follow the author's main line and sidelines on that same board, and explore your own moves from any position. Support scanned PDFs, EPUB, and DRM-free MOBI, including algebraic, figurine, and older English descriptive notation.
+
+The first association workflow lets the reader choose a diagram and mark its passage. Longer term, Chessleaf can suggest links using diagram references, page layout, reading order, and legal replay, with manual correction available when the evidence is unclear.
+
 ## User decisions
 
 - User selects a printed diagram and highlights one or more associated passages.
@@ -29,13 +35,15 @@ Updated 2026-11-11. This file records the model-assisted linking iteration follo
 - Parent validator/router tests: 24 passed after quote-grounding/duplicate-occurrence/mainline safeguards.
 - Full new Python suite passed 96 tests after these changes.
 - Production frontend build passed after latest model-first frontend changes.
+- Actual PDF integration passed on desktop and Pixel emulation. A selected passage survives save/reload, replays from the printed starting position, and supports undo on the enlarged board. The test caught and now covers a parser bug that had returned the final position as the starting position.
+- GitHub CI passed for implementation commit `511d6e5`, including the mocked browser linking checks.
 
 ## Next work
 
-1. Exercise actual local API + frontend passage linking on the private PDF. Model-auth/provider behavior is mocked only; user must explicitly connect their own account before any live inference.
-2. README/third-party notices, dependency-change launcher installation, and CI linking checks are now updated; verify latest CI result.
-3. Restart the local server if backend files changed after its startup. Current service on port8766 was launched from this chat; it serves built `dist`.
-4. Build, push final implementation, monitor CI, and provide the user clear current limits.
+1. Test a real account connection and direct vision reading of an annotated scan. Provider behavior is covered with mocks. A live run requires the reader to connect their own account in Settings.
+2. Test physical-phone use and review the passage flow on dense, multi-column pages and books with older notation.
+3. Improve correction for uncertain positions and branch starts. Compare vision output to the actual printed passage because legal replay alone cannot verify the transcription.
+4. Evaluate automatic association after the manual linking flow is reliable across more books.
 
 ## Local development
 
@@ -45,7 +53,7 @@ Private test PDF: `C:\Users\mushu\Desktop\Dvoretskys-Endgame-manual-2nd-edition.
 
 Start: `.\run.ps1 -Lan`; local launcher config in ignored `.chessleaf/launcher.json` remembers the private PDF.
 
-Tests: `.\.venv\Scripts\python -m pytest -q`; `npm run build`; existing `playwright.board.config.ts` and `playwright.reader.config.ts`; new `playwright.linking.config.ts` (mocked providers).
+Run `.\.venv\Scripts\python -m pytest -q` and `npm run build`. Browser configs cover the board, reader, and mocked linking. `playwright.live.config.ts` runs the actual PDF integration in an isolated local data directory when `CHESSLEAF_TEST_BOOK` is set.
 
 Dependencies changed: `opencv-python` replaces `opencv-python-headless` to match RapidOCR requirements. Both should not be installed simultaneously. Runtime now also needs `httpx`, `cryptography`, and `rapidocr_onnxruntime`.
 
