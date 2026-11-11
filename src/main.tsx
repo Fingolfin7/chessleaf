@@ -33,6 +33,7 @@ import {
   type LineMove,
 } from "./SourceSelection";
 import { PassagePanel } from "./PassagePanel";
+import { PositionEditor } from "./PositionEditor";
 
 capturePairingFragment();
 
@@ -95,7 +96,8 @@ function App() {
     [extractRequest, setExtractRequest] = useState(0),
     [passageVersion, setPassageVersion] = useState(0);
   const [analysis, setAnalysis] = useState<SavedAnalysis>({}),
-    [notice, setNotice] = useState("");
+    [notice, setNotice] = useState(""),
+    [editing, setEditing] = useState<string | null>(null);
   const analysisRef = useRef<SavedAnalysis>({}),
     saving = useRef<Record<string, Promise<unknown>>>({});
   analysisRef.current = analysis;
@@ -159,9 +161,7 @@ function App() {
         current: tree.current,
       });
     // Saved move by move, in order, so closing the page loses nothing.
-    saving.current[diagramId] = (
-      saving.current[diagramId] ?? Promise.resolve()
-    )
+    saving.current[diagramId] = (saving.current[diagramId] ?? Promise.resolve())
       .then(() =>
         fetch(url, {
           method: "PUT",
@@ -260,6 +260,7 @@ function App() {
     setSelectedLink(null);
     setAnalysis({});
     setNotice("");
+    setEditing(null);
     handles.current = {};
     request<{ analysis: SavedAnalysis }>(
       `/api/books/${book.id}/analysis?page=${index}`,
@@ -602,6 +603,8 @@ function App() {
               {page.boards.length
                 ? `${page.boards.length} living diagram${page.boards.length === 1 ? "" : "s"} on this page`
                 : "Reading page"}
+              {page.boards.some((d) => d.unread) &&
+                ` · ${page.boards.filter((d) => d.unread).length} to set by hand`}
               <span className="hint-detail">
                 {page.boards.length
                   ? "Drag a piece, or tap a piece and its destination."
@@ -741,7 +744,11 @@ function App() {
                     <strong>
                       Diagram{" "}
                       {page.boards.findIndex((d) => d.id === active) + 1}
-                      {activeDiagram?.needsReview ? " · Check the reading" : ""}
+                      {activeDiagram?.unread
+                        ? " · Set the pieces"
+                        : activeDiagram?.needsReview
+                          ? " · Check the reading"
+                          : ""}
                     </strong>
                     <span role="status">
                       {notice ||
@@ -757,7 +764,9 @@ function App() {
                       <select
                         aria-label="Side to move in the diagram"
                         value={rootTurn}
-                        onChange={(e) => changeTurn(e.target.value as "w" | "b")}
+                        onChange={(e) =>
+                          changeTurn(e.target.value as "w" | "b")
+                        }
                       >
                         <option value="w">White</option>
                         <option value="b">Black</option>
@@ -779,6 +788,20 @@ function App() {
                     </button>
                     <button onClick={() => setExpanded((x) => !x)}>
                       {expanded ? "Shrink" : "Enlarge"}
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        activeDiagram?.unread || activeDiagram?.needsReview
+                          ? "needs-attention"
+                          : ""
+                      }
+                      onClick={() => {
+                        setEditing(active);
+                        setExpanded(false);
+                      }}
+                    >
+                      Correct position
                     </button>
                     <button
                       className={lineOpen ? "selected" : ""}
@@ -986,6 +1009,36 @@ function App() {
         <span>Chess books, brought to life.</span>
         <span>Chessleaf 0.1</span>
       </footer>
+      {editing && book && page?.boards.some((d) => d.id === editing) && (
+        <PositionEditor
+          bookId={book.id}
+          diagram={page.boards.find((d) => d.id === editing)!}
+          number={page.boards.findIndex((d) => d.id === editing) + 1}
+          onClose={() => setEditing(null)}
+          onSaved={(updated) => {
+            setPage((previous) =>
+              previous
+                ? {
+                    ...previous,
+                    boards: previous.boards.map((d) =>
+                      d.id === updated.id ? { ...d, ...updated } : d,
+                    ),
+                  }
+                : previous,
+            );
+            setEditing(null);
+            setParsed(null);
+            setSourceOpen(false);
+            setSelecting(false);
+            setRects([]);
+            setNotice(
+              updated.corrected
+                ? "Position saved. It will be used from now on."
+                : "The original reading is back.",
+            );
+          }}
+        />
+      )}
       {settingsOpen && (
         <Settings
           onClose={() => setSettingsOpen(false)}

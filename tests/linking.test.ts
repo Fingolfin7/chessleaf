@@ -55,6 +55,7 @@ async function mockAPI(
     hasApiKey?: boolean;
     hasCodexLogin?: boolean;
   } = {},
+  savedAnalysis: Record<string, unknown> = {},
 ) {
   const links: any[] = [],
     calls: {
@@ -69,6 +70,18 @@ async function mockAPI(
     hasApiKey: false,
     hasCodexLogin: false,
     ...initialSettings,
+  };
+  let board: Record<string, any> = {
+    id: "diagram-1",
+    rect: [100, 100, 200, 200],
+    fen,
+    originalUrl: svg("Original diagram"),
+    backgroundUrl: svg("Empty board"),
+    sprites: { wK: svg("K"), bK: svg("k"), wP: svg("P") },
+    orientation: "white",
+    rows: ["1111k111", ...Array(5).fill("11111111"), "1111P111", "1111K111"],
+    uncertain: ["e2"],
+    needsReview: true,
   };
   await page.route("**/api/**", async (route) => {
     const request = route.request(),
@@ -95,18 +108,29 @@ async function mockAPI(
         width: 800,
         height: 1000,
         imageUrl: image,
-        boards: [
-          {
-            id: "diagram-1",
-            rect: [100, 100, 200, 200],
-            fen,
-            originalUrl: svg("Original diagram"),
-            backgroundUrl: svg("Empty board"),
-            sprites: { wK: svg("K"), bK: svg("k"), wP: svg("P") },
-            orientation: "white",
-          },
-        ],
+        boards: [board],
       });
+    if (path.endsWith("/analysis") && method === "GET")
+      return send({ analysis: savedAnalysis });
+    if (path.includes("/analysis/") && method === "PUT") return send(body);
+    if (path.includes("/diagrams/") && method === "PUT") {
+      const fields = board.fen.split(" ");
+      if (body.turn) fields[1] = body.turn;
+      if (body.rows) {
+        fields[0] = body.rows
+          .map((row: string) => row.replace(/1+/g, (run) => String(run.length)))
+          .join("/");
+        board = {
+          ...board,
+          rows: body.rows,
+          corrected: true,
+          needsReview: false,
+          uncertain: [],
+        };
+      }
+      board = { ...board, fen: fields.join(" ") };
+      return send(board);
+    }
     if (path === "/api/ai/session")
       return send({ sessionToken: "test-pair-token" });
     if (path === "/api/ai/settings" && method === "GET") return send(settings);
@@ -384,7 +408,7 @@ test("pairing fragments are removed from the address and stored only for the ses
   );
 });
 
-test("source interpretation uses the printed position after exploring moves", async ({
+test("source interpretation uses the printed position and the diagram's side to move", async ({
   page,
 }) => {
   const mock = await mockAPI(page);
@@ -393,6 +417,11 @@ test("source interpretation uses the printed position after exploring moves", as
     .getByRole("gridcell", { name: "e2 white pawn", exact: true })
     .click();
   await page.getByRole("gridcell", { name: "e4 empty", exact: true }).click();
+  // Exploring does not change who moves first in the printed diagram.
+  await page.getByLabel("Side to move in the diagram").selectOption("b");
+  expect(
+    mock.calls.find((call) => call.path.endsWith("/diagrams/diagram-1"))!.body,
+  ).toEqual({ turn: "b" });
   await page.getByRole("button", { name: "Link passage", exact: true }).click();
   await page
     .getByRole("button", { name: "Review passage", exact: true })
@@ -493,4 +522,129 @@ test("a connected model reads crop images directly on the first review action", 
   calls = mock.calls.filter((call) => call.path.endsWith("/lines/interpret"));
   expect(calls).toHaveLength(4);
   expect(calls[3].body.text).toBe("Consider this alternative: 1. e3");
+});
+
+test("moves made by hand are saved as analysis with variations", async ({
+  page,
+}) => {
+  const mock = await mockAPI(page);
+  await page.goto("/");
+  await page
+    .getByRole("gridcell", { name: "e2 white pawn", exact: true })
+    .click();
+  await page.getByRole("gridcell", { name: "e4 empty", exact: true }).click();
+  const own = page.getByRole("group", { name: "Your analysis" });
+  await expect(
+    own.getByRole("button", { name: "e4", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page
+    .getByRole("gridcell", { name: "e2 white pawn", exact: true })
+    .click();
+  await page.getByRole("gridcell", { name: "e3 empty", exact: true }).click();
+  await expect(own.locator(".variation")).toContainText("e3");
+  const saves = () =>
+    mock.calls.filter(
+      (call) => call.method === "PUT" && call.path.includes("/analysis/"),
+    );
+  await expect.poll(() => saves().length).toBe(2);
+  const last = saves()[1].body;
+  expect(last.rootFen).toBe(fen);
+  expect(last.nodes.map((node: any) => [node.parent, node.uci])).toEqual([
+    [null, "e2e4"],
+    [null, "e2e3"],
+  ]);
+  // Going back to a saved move replays it from the printed diagram.
+  await own.getByRole("button", { name: "e4", exact: true }).click();
+  await expect(
+    page.getByRole("gridcell", { name: "e4 white pawn", exact: true }),
+  ).toBeVisible();
+  await own.getByRole("button", { name: "Remove e4", exact: true }).click();
+  await expect(
+    own.getByRole("button", { name: "e4", exact: true }),
+  ).toHaveCount(0);
+  await expect.poll(() => saves().at(-1)!.body.nodes.length).toBe(1);
+});
+
+test("saved analysis is offered again when the page is reopened", async ({
+  page,
+}) => {
+  const game = new Chess(fen);
+  game.move("e4");
+  await mockAPI(
+    page,
+    {},
+    {
+      "diagram-1": {
+        w: {
+          rootFen: fen,
+          current: "a",
+          nodes: [
+            { id: "a", parent: null, uci: "e2e4", san: "e4", fen: game.fen() },
+          ],
+        },
+      },
+    },
+  );
+  await page.goto("/");
+  await page
+    .getByRole("gridcell", { name: "e2 white pawn", exact: true })
+    .click();
+  const own = page.getByRole("group", { name: "Your analysis" });
+  await own.getByRole("button", { name: "e4", exact: true }).click();
+  await expect(
+    page.getByRole("gridcell", { name: "e4 white pawn", exact: true }),
+  ).toBeVisible();
+});
+
+test("a misread diagram is corrected over the print and saved", async ({
+  page,
+}) => {
+  const mock = await mockAPI(page);
+  await page.goto("/");
+  await page
+    .getByRole("gridcell", { name: "e2 white pawn", exact: true })
+    .click();
+  await expect(page.locator(".study-summary")).toContainText(
+    "Check the reading",
+  );
+  await page
+    .getByRole("button", { name: "Correct position", exact: true })
+    .click();
+  const editor = page.getByRole("dialog", { name: "Correct diagram 1" });
+  await expect(
+    editor.getByRole("gridcell", { name: "e2 white pawn", exact: true }),
+  ).toHaveClass(/is-uncertain/);
+  // Picking up a piece from the board makes it the piece being placed.
+  await editor
+    .getByRole("gridcell", { name: "e2 white pawn", exact: true })
+    .click();
+  await editor.getByRole("gridcell", { name: "d2 empty", exact: true }).click();
+  await editor
+    .getByRole("gridcell", { name: "e2 white pawn", exact: true })
+    .click();
+  await expect(
+    editor.getByRole("gridcell", { name: "d2 white pawn", exact: true }),
+  ).toHaveClass(/is-changed/);
+  await editor
+    .getByRole("button", { name: "Save position", exact: true })
+    .click();
+  await expect(editor).toHaveCount(0);
+  const call = mock.calls.find(
+    (item) =>
+      item.method === "PUT" && item.path.endsWith("/diagrams/diagram-1"),
+  )!;
+  expect(call.body.rows[6]).toBe("111P1111");
+  expect(call.body.orientation).toBe("white");
+  await expect(page.locator(".study-summary")).toContainText("Position saved");
+  await expect(page.locator(".study-summary")).not.toContainText(
+    "Check the reading",
+  );
+  await page
+    .getByRole("gridcell", { name: "d2 white pawn", exact: true })
+    .click();
+  await page.getByRole("gridcell", { name: "d4 empty", exact: true }).click();
+  await expect(
+    page.getByRole("gridcell", { name: "d4 white pawn", exact: true }),
+  ).toBeVisible();
 });

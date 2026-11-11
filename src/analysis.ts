@@ -75,9 +75,7 @@ export function asLine(tree: AnalysisTree): AnalysisMove[] {
   for (const node of tree.nodes)
     children.set(node.parent, [...(children.get(node.parent) ?? []), node]);
   const fenBefore = (parent: string | null) =>
-    parent
-      ? tree.nodes.find((node) => node.id === parent)!.fen
-      : tree.rootFen;
+    parent ? tree.nodes.find((node) => node.id === parent)!.fen : tree.rootFen;
   const move = (node: AnalysisNode): AnalysisMove => ({
     id: node.id,
     token: node.san,

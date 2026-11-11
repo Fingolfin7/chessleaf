@@ -102,12 +102,14 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
   ref,
 ) {
   const game = useMemo(() => {
+    // A diagram that could not be read is shown, but not played, until set.
+    if (diagram.unread) return null;
     try {
       return new Chess(diagram.fen);
     } catch {
       return null;
     }
-  }, [diagram.id, diagram.fen]);
+  }, [diagram.id, diagram.fen, diagram.unread]);
   const root = useRef<HTMLDivElement>(null);
   const squareRefs = useRef(new Map<Square, HTMLButtonElement>());
   const statusCallback = useRef(onStatus);
