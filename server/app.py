@@ -23,7 +23,8 @@ from PIL import Image
 
 from .diagrams import apply_corrections, create_diagram_router
 from .recognition import detect_boards, page_scale, recover_art
-from .store import read_json, update_json
+from .store import read_json, update_json, write_json
+from .textlayer import read_layer
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=Path(os.environ.get("CHESSLEAF_DATA_DIR",str(ROOT/".chessleaf")))
@@ -216,6 +217,7 @@ def process_page(book_id:str,index:int):
                 image_name=f"page-{index}.png"
                 pix.save(assets/image_name)
                 text=page.get_text()
+                layer=read_layer(page,scale)
         except Exception as exc: raise HTTPException(400,"This page could not be rendered. Try another page or book.") from exc
         prefix=f"/api/books/{book_id}/assets/"
         boards=[]; warnings=[]
@@ -255,7 +257,9 @@ def process_page(book_id:str,index:int):
             # A missing model must never prevent opening/reading the book.
             warnings.append("Diagrams could not be read on this page. You can still read the page.")
             log.exception("Diagram recognition failed on page %s",index)
-        result={"index":index,"width":pix.width,"height":pix.height,"imageUrl":prefix+image_name,"boards":boards,"warnings":warnings,"text":text,"hasText":bool(text.strip())}
+        # Word positions are kept apart from the page record sent to the reader.
+        write_json(directory/f"page-{index}-text.json",layer)
+        result={"index":index,"width":pix.width,"height":pix.height,"imageUrl":prefix+image_name,"boards":boards,"warnings":warnings,"text":text,"hasText":bool(text.strip()),"textLayer":layer["kind"]}
         cached.write_text(json.dumps(result),encoding="utf-8")
         return result
 
@@ -267,6 +271,12 @@ def page_view(book_id:str,index:int):
     prefix=f"/api/books/{book_id}/assets/"
     shared={key:prefix+entry["file"] for key,entry in book_artwork(directory).get("pieces",{}).items()}
     return apply_corrections(directory,prefix,page,shared)
+
+
+def page_text(book_id:str,index:int)->dict:
+    """The book's own words on a page, with positions, once it has been read."""
+    process_page(book_id,index)
+    return read_json(book_directory(book_id)/f"page-{index}-text.json",{"kind":"none","words":[]})
 
 
 @app.get("/api/books/{book_id}/pages/{index}")
@@ -297,7 +307,7 @@ def parse_notation(request:NotationRequest):
 from .ai_provider import create_ai_router
 from .linked_passages import create_passage_router
 app.include_router(create_ai_router(DATA))
-app.include_router(create_passage_router(DATA, book_directory, page_view))
+app.include_router(create_passage_router(DATA, book_directory, page_view, page_text))
 app.include_router(create_diagram_router(book_directory, process_page, page_view, remember_artwork))
 
 # Register API first; the Vite build provides the installable browser frontend.

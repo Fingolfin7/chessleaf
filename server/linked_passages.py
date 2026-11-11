@@ -16,7 +16,9 @@ from pydantic import BaseModel, Field
 
 from .ai_provider import AIProviderError, get_settings, interpret_selection, require_ai_session
 from .line_tree import parse_local_excerpt, validate_model_tree
+from .notation import parse_line
 from .selection import crop_selection
+from .textlayer import words_in
 
 _LOCK = threading.RLock()
 
@@ -45,7 +47,8 @@ def _write_json(path: Path, data):
         temporary.unlink(missing_ok=True)
 
 
-def create_passage_router(data_dir: Path, book_directory: Callable, process_page: Callable) -> APIRouter:
+def create_passage_router(data_dir: Path, book_directory: Callable, process_page: Callable,
+                          page_text: Callable | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/books/{book_id}/lines", tags=["Linked passages"])
 
     @router.post("/interpret")
@@ -77,10 +80,19 @@ def create_passage_router(data_dir: Path, book_directory: Callable, process_page
             require_ai_session(request, data_dir)
             settings = get_settings(data_dir)
         model_ready = bool(want_model and settings and settings["provider"] != "local")
+        typed = text or ""
+        printed = ""
+        if body.rects and text is None and page_text is not None:
+            # A born-digital page already holds its exact words; nothing has to
+            # be recognised from the picture.
+            layer = page_text(book_id, body.sourcePage)
+            if layer.get("kind") == "book":
+                printed = words_in(layer["words"], body.rects)
         if body.rects:
             try:
                 crop = crop_selection(directory / "assets" / f"page-{body.sourcePage}.png",
-                    body.rects, source_page["width"], source_page["height"], ocr=text is None and not model_ready)
+                    body.rects, source_page["width"], source_page["height"],
+                    ocr=text is None and not model_ready and not printed.strip())
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from None
             images = crop["images"]
@@ -88,19 +100,30 @@ def create_passage_router(data_dir: Path, book_directory: Callable, process_page
                       round(r[2] * source_page["width"]), round(r[3] * source_page["height"])] for r in crop["rects"]]
             warnings.extend(crop["warnings"])
             if text is None:
-                text = crop["text"]
+                text = printed if printed.strip() else crop["text"]
+                if printed.strip():
+                    warnings.append("Read from the book's own text, so no recognition was needed.")
         text = text or ""
+        text_source = "typed" if typed.strip() else "book" if printed.strip() else "recognised"
         if not body.rects and not text.strip():
             raise HTTPException(400, "Highlight a passage or paste the book's moves first.")
         if len(text) > 20000:
             raise HTTPException(400, "Select a shorter passage.")
         source = "local"
         tree = None
+        if want_model and text_source == "book":
+            # Exact text that is plain notation needs neither a model nor its cost.
+            # Prose is left to the model; the strict reader must accept every token.
+            exact = parse_line(text, board.fen())
+            if exact["moves"] and not exact["errors"]:
+                tree = {**exact, "transcript": text}
+                want_model = False
         if want_model:
             # Do not let an unpaired LAN visitor spend a stored account's quota.
             if settings["provider"] != "local":
                 try:
-                    raw = interpret_selection(data_dir, board.fen(), text, images)
+                    # Only words the reader typed accompany the images.
+                    raw = interpret_selection(data_dir, board.fen(), typed, images)
                     tree = validate_model_tree(raw, board.fen())
                     source = settings["provider"]
                     warnings.append("Moves were checked for legality. Review the transcription and branch points against the highlighted passage before saving.")
@@ -118,7 +141,9 @@ def create_passage_router(data_dir: Path, book_directory: Callable, process_page
                 text = fallback["text"]
                 warnings.extend(fallback["warnings"])
             tree = parse_local_excerpt(text, board.fen())
-            warnings.append("Local reading follows the notation's printed order. Check OCR, prose, and where each variation starts; edit the text if needed.")
+            warnings.append("Local reading follows the notation's printed order. Check prose and where each variation starts; edit the text if needed."
+                            if text_source == "book" else
+                            "Local reading follows the notation's printed order. Check OCR, prose, and where each variation starts; edit the text if needed.")
             if not text.strip():
                 warnings.append("No text could be read locally. Paste the passage, or connect an image-capable model in Settings.")
         # All positional state in this tree is computed locally. A client saves
@@ -137,7 +162,7 @@ def create_passage_router(data_dir: Path, book_directory: Callable, process_page
                 old.unlink(missing_ok=True)
             _write_json(drafts / f"{draft_id}.json", draft)
         return {**tree, "source": source, "warnings": warnings, "draftId": draft_id,
-                "linkDraft": {"id": draft_id}}
+                "linkDraft": {"id": draft_id}, "textSource": text_source}
 
     @router.get("")
     def list_links(book_id: str, sourcePage: int | None = None):

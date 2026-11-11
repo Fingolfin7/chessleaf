@@ -169,17 +169,23 @@ def parse_local_excerpt(text: str, fen: str) -> dict:
     alternate-move convention; prose-based jump points require review.
     """
     direct = parse_line(text, fen)
-    if not direct["errors"] or direct["moves"]:
+    if not direct["errors"]:
         return {**direct, "transcript": text}
-    tokens = re.findall(r"\(|\)|\d+\.(?:\.\.)?|[^\s()]+", text)
+    tokens = re.findall(r"\(|\)|\d+(?:\.(?:\.\.)?|…)|[^\s()]+", text)
     selected = []
     for token in tokens:
         normalized = _normalize(token.rstrip(".;:"))
-        if token in ("(", ")") or re.fullmatch(r"\d+\.(?:\.\.)?", token):
+        if token in ("(", ")") or re.fullmatch(r"\d+(?:\.(?:\.\.)?|…)", token):
             selected.append(token)
         elif re.fullmatch(r"(?:[KQRBN][a-h1-8]?x?[a-h][1-8](?:=[QRBN])?|[a-h](?:x[a-h])?[1-8](?:=[QRBN])?|O-O(?:-O)?|[PNBRQK](?:/[A-Z]+[1-8])?[-x](?:[A-Z]+[1-8]|[PNBRQK])(?:=[QRBN])?)", normalized):
             selected.append(normalized)
     if not selected:
         return {**direct, "transcript": text}
     result = parse_line(" ".join(selected), fen)
+
+    def count(moves):
+        return sum(1 + sum(count(variation["moves"]) for variation in move["variations"]) for move in moves)
+    # Skipping prose is only worth it when it reads further than stopping at it.
+    if count(result["moves"]) <= count(direct["moves"]):
+        return {**direct, "transcript": text}
     return {**result, "transcript": text}

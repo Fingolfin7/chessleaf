@@ -357,7 +357,9 @@ export function PassagePanel(props: Props) {
                 ? "OpenAI API"
                 : result.source === "codex"
                   ? "Codex"
-                  : "Local recognition"}
+                  : result.textSource === "book"
+                    ? "Book text, read exactly"
+                    : "Local recognition"}
             </span>
           </div>
           {props.children}

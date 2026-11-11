@@ -31,8 +31,10 @@ _DESCRIPTIVE = re.compile(
     rf"(?P<action>[-x])(?P<target>{_SQUARE}|[PNBRQK])"
     rf"(?:=(?P<promotion>[NBRQ]))?$", re.I,
 )
+# Printed assessments such as "+-", "=" or "±" are not part of a move.
+_ASSESSMENT = r"(?:\+/?[-–—−]|[-–—−]/?\+|\+/?=|=/?\+|[±∓⩲⩱∞=])"
 _TOKEN = re.compile(
-    r"\{[^}]*\}|;[^\n]*|\(|\)|\d+\.(?:\.\.)?|\.\.\.|"
+    r"\{[^}]*\}|;[^\n]*|\(|\)|\d+(?:\.(?:\.\.)?|…)|\.\.\.|…|"
     r"1/2-1/2|½-½|1-0|0-1|\*|\$\d+|[^\s(){}]+"
 )
 _RESULTS = {"1-0", "0-1", "1/2-1/2", "½-½", "*"}
@@ -57,6 +59,7 @@ def _normalize(token: str) -> str:
     token = token.replace("0-0-0", "O-O-O").replace("0-0", "O-O")
     # Some figurine fonts also print a pawn symbol before an algebraic move.
     token = re.sub(r"^P(?=[a-h])", "", token)
+    token = re.sub(rf"(?<=[1-8O!?+#]){_ASSESSMENT}+$", "", token)
     token = re.sub(r"(?:[!?]+|[+#]+|ch\.?|mate)$", "", token, flags=re.I)
     # Checks sometimes precede editorial punctuation: Qh5+!.
     token = token.rstrip("!?,")
@@ -173,9 +176,9 @@ def parse_line(text: str, fen: str = chess.STARTING_FEN) -> dict:
                     else:
                         error(current, "unexpected_close", "Closing parenthesis has no matching variation.")
                 continue
-            if raw.startswith(("{", ";", "$")) or re.fullmatch(r"\d+\.(?:\.\.)?|\d+|\.\.\.|[!?]+|e\.?p\.?", raw, flags=re.I):
+            if raw.startswith(("{", ";", "$")) or re.fullmatch(rf"\d+(?:\.(?:\.\.)?|…)?|\.\.\.|…|[!?]+|{_ASSESSMENT}+|e\.?p\.?", raw, flags=re.I):
                 continue
-            if raw in _RESULTS:
+            if raw.translate(_FIGURINES) in _RESULTS:
                 # A result terminates this branch; later text is not moves.
                 failed = True
                 continue
