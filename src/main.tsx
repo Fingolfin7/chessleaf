@@ -34,6 +34,7 @@ import {
 } from "./SourceSelection";
 import { PassagePanel } from "./PassagePanel";
 import { PositionEditor } from "./PositionEditor";
+import { Library, type LibraryBook } from "./Library";
 
 capturePairingFragment();
 
@@ -97,7 +98,26 @@ function App() {
     [passageVersion, setPassageVersion] = useState(0);
   const [analysis, setAnalysis] = useState<SavedAnalysis>({}),
     [notice, setNotice] = useState(""),
-    [editing, setEditing] = useState<string | null>(null);
+    [editing, setEditing] = useState<string | null>(null),
+    [library, setLibrary] = useState<LibraryBook[]>([]),
+    [libraryOpen, setLibraryOpen] = useState(false);
+  function refreshLibrary() {
+    request<{ books: LibraryBook[] }>("/api/books")
+      .then((result) => setLibrary(result.books ?? []))
+      .catch(() => {
+        /* The reader works without a list of earlier books. */
+      });
+  }
+  useEffect(refreshLibrary, [book?.id]);
+  async function reopen(choice: LibraryBook) {
+    setLibraryOpen(false);
+    if (choice.id === book?.id) return;
+    try {
+      openBook(await request<Book>(`/api/books/${choice.id}`));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
   const analysisRef = useRef<SavedAnalysis>({}),
     saving = useRef<Record<string, Promise<unknown>>>({});
   analysisRef.current = analysis;
@@ -303,6 +323,46 @@ function App() {
     return () => controller.abort();
   }, [book, index]);
   useEffect(() => {
+    if (!book || !page) return;
+    const pieces = (list: Page["boards"]) =>
+      Math.min(12, ...list.map((d) => Object.keys(d.sprites).length));
+    if (!page.boards.length || pieces(page.boards) >= 12) return;
+    let stopped = false;
+    const timer = setInterval(async () => {
+      try {
+        const status = await request<{ missing: string[]; scanning: boolean }>(
+          `/api/books/${book.id}/artwork`,
+        );
+        if (stopped || (status.scanning && status.missing.length)) return;
+        clearInterval(timer);
+        const fresh = await request<Page>(
+          `/api/books/${book.id}/pages/${index}`,
+        );
+        if (stopped) return;
+        // Only artwork is refreshed; positions being explored stay as they are.
+        setPage((previous) =>
+          previous
+            ? {
+                ...previous,
+                boards: previous.boards.map((d) => ({
+                  ...d,
+                  sprites:
+                    fresh.boards.find((other) => other.id === d.id)?.sprites ??
+                    d.sprites,
+                })),
+              }
+            : previous,
+        );
+      } catch {
+        clearInterval(timer);
+      }
+    }, 3000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [book?.id, index, !!page]);
+  useEffect(() => {
     if (!expanded) return;
     const old = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -506,6 +566,11 @@ function App() {
           <button type="button" onClick={() => setSettingsOpen(true)}>
             Settings
           </button>
+          {library.length > 0 && (
+            <button type="button" onClick={() => setLibraryOpen(true)}>
+              Your books
+            </button>
+          )}
           <button className="open-book" onClick={() => upload.current?.click()}>
             Open a book <span aria-hidden="true">↗</span>
           </button>
@@ -594,6 +659,20 @@ function App() {
             <p className="small">
               PDF, EPUB or MOBI · Books stay on this computer.
             </p>
+            {library.length > 0 && (
+              <div className="recent-books">
+                <span>Or continue with</span>
+                {library.slice(0, 5).map((item) => (
+                  <button
+                    type="button"
+                    key={item.id}
+                    onClick={() => reopen(item)}
+                  >
+                    {item.title}
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
         )}
         {page && !busy && (
@@ -1036,6 +1115,18 @@ function App() {
                 ? "Position saved. It will be used from now on."
                 : "The original reading is back.",
             );
+          }}
+        />
+      )}
+      {libraryOpen && (
+        <Library
+          books={library}
+          currentId={book?.id}
+          onOpen={reopen}
+          onClose={() => setLibraryOpen(false)}
+          onAdd={() => {
+            setLibraryOpen(false);
+            upload.current?.click();
           }}
         />
       )}
