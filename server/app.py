@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .recognition import detect_boards, recover_art
+from .recognition import detect_boards, page_scale, recover_art
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=Path(os.environ.get("CHESSLEAF_DATA_DIR",str(ROOT/".chessleaf")))
@@ -110,7 +110,7 @@ def process_page(book_id:str,index:int):
     if not 0<=index<record["pageCount"]: raise HTTPException(404,"Page not found")
     assets=directory/"assets"
     assets.mkdir(exist_ok=True)
-    cached=directory/f"page-{index}-v2.json"
+    cached=directory/f"page-{index}-v3.json"
     with _guard: lock=_locks.setdefault(f"{book_id}:{index}",threading.Lock())
     with lock:
         if cached.exists(): return json.loads(cached.read_text(encoding="utf-8"))
@@ -118,7 +118,7 @@ def process_page(book_id:str,index:int):
             with pymupdf.open(record["source"]) as document:
                 if document.is_reflowable: document.layout(width=672,height=1032,fontsize=13)
                 page=document[index]
-                scale=min(2,2400/max(page.rect.width,page.rect.height))
+                scale=page_scale(page.rect.width,page.rect.height)
                 pix=page.get_pixmap(matrix=pymupdf.Matrix(scale,scale),colorspace=pymupdf.csRGB,alpha=False)
                 rgb=np.frombuffer(pix.samples,np.uint8).reshape(pix.height,pix.width,3)
                 image_name=f"page-{index}.png"

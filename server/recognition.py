@@ -29,6 +29,12 @@ def session():
     return ort.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
 
 
+def page_scale(width: float, height: float) -> float:
+    """Render at 144 dpi, but give small-format pages enough pixels to read."""
+    longest = max(width, height, 1)
+    return min(2400 / longest, max(2, 1200 / longest))
+
+
 def board_candidates(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
     """Find rectangular printed board borders; verify checkerboard alternation."""
     _, ink = cv2.threshold(gray, 140, 255, cv2.THRESH_BINARY_INV)
@@ -61,6 +67,198 @@ def board_candidates(gray: np.ndarray) -> list[tuple[int, int, int, int]]:
     return sorted(kept, key=lambda b:(b[1],b[0]))
 
 
+_PARITY = np.indices((8, 8)).sum(axis=0) % 2
+_TEMPLATE_SQUARE = 4
+_TEMPLATE = np.kron(np.where(_PARITY == 0, 255, 0), np.ones((_TEMPLATE_SQUARE, _TEMPLATE_SQUARE))).astype(np.uint8)
+
+
+def pattern_candidates(gray: np.ndarray, min_side: float) -> list[tuple[float, int, int, int, int]]:
+    """Find 8x8 light/dark alternation at any size, with or without a border.
+
+    Many books print diagrams with a faint frame, coordinates outside the
+    board, or coloured squares, so a dark rectangular outline cannot be
+    required. A correctly printed board always has a light top-left square,
+    which also rejects alignments that are one square off.
+    """
+    h, w = gray.shape
+    side = _TEMPLATE.shape[0]
+    # Squares are compared at four pixels each, so half resolution loses nothing.
+    base = cv2.resize(gray, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA) if min_side >= side * 2 else gray
+    found = []
+    size = float(min_side)
+    while size <= min(w, h):
+        factor = side / size
+        small = cv2.resize(base, (max(side, round(w * factor)), max(side, round(h * factor))), interpolation=cv2.INTER_AREA)
+        # Solid black pieces would otherwise outweigh pale or hatched squares.
+        small = np.maximum(small, 150)
+        response = np.nan_to_num(cv2.matchTemplate(small, _TEMPLATE, cv2.TM_CCOEFF_NORMED), nan=0, posinf=0, neginf=0)
+        response[response > 1.001] = 0
+        for _ in range(48):
+            _, value, _, (px, py) = cv2.minMaxLoc(response)
+            if value < .3:
+                break
+            found.append((float(value), round(px / factor), round(py / factor), round(size), round(size)))
+            cv2.rectangle(response, (px - side // 2, py - side // 2), (px + side // 2, py + side // 2), -1, -1)
+        size *= 1.04
+    kept = []
+    for item in sorted(found, reverse=True):
+        _, x, y, bw, bh = item
+        # A weaker match sharing half a board is the same diagram, misaligned.
+        if all(_overlap((x, y, bw, bh), other[1:]) < .25 for other in kept):
+            kept.append(item)
+    return kept
+
+
+def _overlap(a, b) -> float:
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    iw = min(ax + aw, bx + bw) - max(ax, bx)
+    ih = min(ay + ah, by + bh) - max(ay, by)
+    if iw <= 0 or ih <= 0:
+        return 0.0
+    return iw * ih / (aw * ah + bw * bh - iw * ih)
+
+
+def _axis_profile(integral: np.ndarray, start: int, length: int, across: int, span: int, reach: int) -> tuple[np.ndarray, int]:
+    """Signed light/dark transition strength along one axis of ``integral``.
+
+    Rows of squares alternate, so every band's left-right difference is
+    summed with its own sign. The result peaks, with alternating sign, at the
+    seven interior grid lines.
+    """
+    limit = integral.shape[1] - 1
+    low = max(0, across - reach)
+    high = min(limit, across + span + reach)
+    width = max(2, round(span / 8 * .2))
+    total = np.zeros(high - low + 1)
+    for band in range(8):
+        top = round(start + (band + .15) * length / 8)
+        bottom = round(start + (band + .85) * length / 8)
+        top = max(0, min(integral.shape[0] - 2, top))
+        bottom = max(top + 1, min(integral.shape[0] - 1, bottom))
+        cumulative = (integral[bottom, low:high + 1] - integral[top, low:high + 1]) / (bottom - top)
+        positions = np.arange(high - low + 1)
+        right = cumulative[np.minimum(positions + width, high - low)] - cumulative[positions]
+        left = cumulative[positions] - cumulative[np.maximum(positions - width, 0)]
+        total += (1 if band % 2 == 0 else -1) * (right - left) / width
+    return total, low
+
+
+def _fit_axis(profile: np.ndarray, origin: int, start: int, span: int, reach: int) -> tuple[int, int, float]:
+    lines = np.arange(1, 8)
+    signs = np.where(lines % 2 == 0, 1.0, -1.0)
+    spans = np.arange(max(16, span - 2 * reach), span + 2 * reach + 1)
+    starts = np.arange(start - reach, start + reach + 1)
+    offsets = np.rint(lines[None, :] * spans[:, None] / 8).astype(int)
+    index = starts[None, :, None] - origin + offsets[:, None, :]
+    valid = (index[:, :, 0] >= 0) & (index[:, :, -1] < len(profile))
+    scores = (profile[np.clip(index, 0, len(profile) - 1)] * signs).sum(axis=2)
+    scores[~valid] = -np.inf
+    i, j = np.unravel_index(np.argmax(scores), scores.shape)
+    return int(starts[j]), int(spans[i]), float(scores[i, j])
+
+
+def refine_grid(gray: np.ndarray, rect: tuple[int, int, int, int], integral: np.ndarray | None = None) -> tuple[int, int, int, int]:
+    """Snap an approximate board rectangle to the printed square boundaries."""
+    if integral is None:
+        integral = cv2.integral(gray, sdepth=cv2.CV_64F)
+    x, y, w, h = rect
+    for _ in range(2):
+        reach = max(3, round(w * .05))
+        profile, origin = _axis_profile(integral, y, h, x, w, reach * 3)
+        x, w, _ = _fit_axis(profile, origin, x, w, reach)
+        reach = max(3, round(h * .05))
+        profile, origin = _axis_profile(integral.T, x, w, y, h, reach * 3)
+        y, h, _ = _fit_axis(profile, origin, y, h, reach)
+    return x, y, w, h
+
+
+def grid_quality(gray: np.ndarray, rect: tuple[int, int, int, int], integral: np.ndarray | None = None) -> tuple[float, float]:
+    """Correlation and contrast of square colours, sampled at square corners.
+
+    Pieces sit in the middle of a square. The median of four corner samples
+    measures the printed square itself, even on a crowded board.
+    """
+    if integral is None:
+        integral = cv2.integral(gray, sdepth=cv2.CV_64F)
+    x, y, w, h = rect
+    height, width = gray.shape
+    if x < 0 or y < 0 or x + w > width or y + h > height or w < 32 or h < 32:
+        return 0.0, 0.0
+    values = np.zeros((8, 8))
+    sw, sh = w / 8, h / 8
+    pw, ph = max(2, round(sw * .16)), max(2, round(sh * .16))
+    for r in range(8):
+        for c in range(8):
+            samples = []
+            for fy in (.1, .9):
+                for fx in (.1, .9):
+                    left = round(x + (c + fx) * sw - (pw if fx > .5 else 0))
+                    top = round(y + (r + fy) * sh - (ph if fy > .5 else 0))
+                    left = max(0, min(width - pw, left)); top = max(0, min(height - ph, top))
+                    samples.append((integral[top + ph, left + pw] - integral[top, left + pw] - integral[top + ph, left] + integral[top, left]) / (pw * ph))
+            values[r, c] = np.median(samples)
+    light, dark = values[_PARITY == 0], values[_PARITY == 1]
+    contrast = float(light.mean() - dark.mean())
+    spread = values.std()
+    if spread < 1e-6:
+        return 0.0, contrast
+    correlation = float(((values - values.mean()) * np.where(_PARITY == 0, 1, -1)).mean() / spread)
+    return correlation, contrast
+
+
+def _settle(gray: np.ndarray, rect: tuple[int, int, int, int], integral: np.ndarray) -> tuple[tuple[int, int, int, int], float, float]:
+    """Refine a rectangle, then step off any two-square misalignment.
+
+    A crowded edge or a caption can make a board that is shifted by two
+    squares look almost as regular as the real one. The true position has
+    the cleanest square colours.
+    """
+    rect = refine_grid(gray, rect, integral)
+    correlation, contrast = grid_quality(gray, rect, integral)
+    for _ in range(3):
+        x, y, w, h = rect
+        best = None
+        for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2)):
+            shifted = refine_grid(gray, (x + round(dx * w / 8), y + round(dy * h / 8), w, h), integral)
+            value, other = grid_quality(gray, shifted, integral)
+            if value > correlation + .04 and (best is None or value > best[1]):
+                best = (shifted, value, other)
+        if best is None:
+            break
+        rect, correlation, contrast = best
+    return rect, correlation, contrast
+
+
+def find_boards(gray: np.ndarray) -> list[tuple[tuple[int, int, int, int], list[tuple[int, int, int, int]]]]:
+    """Square-grid rectangle of every printed diagram, with alternates to try.
+
+    The alternate is the dark printed outline when one exists; reading tries
+    both because either can be the better crop for a worn scan.
+    """
+    h, w = gray.shape
+    min_side = max(88, w * .08)
+    integral = cv2.integral(gray, sdepth=cv2.CV_64F)
+    outlined = board_candidates(gray)
+    proposals = [(2.0, *box) for box in outlined] + pattern_candidates(gray, min_side)
+    accepted = []
+    for coarse, x, y, bw, bh in proposals:
+        rect, correlation, contrast = _settle(gray, (x, y, bw, bh), integral)
+        if correlation < .55 or contrast < 8 or not .9 < rect[2] / rect[3] < 1.1:
+            if coarse < 2:
+                continue
+            # A bordered board already passed the outline checks; keep it.
+            rect = (x, y, bw, bh); correlation = .55
+        accepted.append((correlation, rect))
+    kept = []
+    for correlation, rect in sorted(accepted, key=lambda item: item[0], reverse=True):
+        if all(_overlap(rect, other) < .3 for other in kept):
+            kept.append(rect)
+    quality = {rect: correlation for correlation, rect in accepted}
+    return [(rect, [box for box in outlined if _overlap(rect, box) > .7 and box != rect], quality[rect])
+            for rect in sorted(kept, key=lambda b: (b[1], b[0]))]
+
+
 def classify(crop: np.ndarray):
     board = cv2.resize(crop, (256, 256), interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255
     # Input is a1..h8, whereas image rows run rank 8..1.
@@ -86,26 +284,68 @@ def labels_to_fen(labels: np.ndarray, turn="w") -> str:
     return "/".join(rows) + f" {turn} - - 0 1"
 
 
-def detect_boards(rgb: np.ndarray, diagnostics: dict | None = None):
-    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    result=[]
-    candidates=board_candidates(gray)
-    if diagnostics is not None: diagnostics["candidateCount"]=len(candidates)
-    for box in candidates:
-        x,y,w,h = box
-        reads=[]
-        # Printed border thickness and resampling can shift the apparent grid.
-        for inset in (2,3,1,0,4):
-            rect=(x+inset,y+inset,w-inset*2,h-inset*2)
-            a,b,c,d=rect
+def _read_position(gray: np.ndarray, rect, alternates):
+    page_h,page_w=gray.shape
+    reads=[]
+    # Printed border thickness and resampling can shift the apparent grid.
+    for base,insets in [(rect,(0,1,2,-1,3))]+[(other,(2,3,1,0,4)) for other in alternates]:
+        # The printed outline is only a second opinion for a doubtful reading.
+        if base is not rect and reads and max(r[0] for r in reads)>=1.05: break
+        x,y,w,h=base
+        for inset in insets:
+            a,b,c,d=(x+inset,y+inset,w-inset*2,h-inset*2)
+            if a<0 or b<0 or a+c>page_w or b+d>page_h or c<32 or d<32: continue
             labels, confidences=classify(gray[b:b+d,a:a+c])
             kings = np.count_nonzero(labels == "K") == 1 and np.count_nonzero(labels == "k") == 1
             score=float(confidences.mean()) + (.15 if kings else 0)
-            reads.append((score,rect,labels,confidences,kings))
-        _,rect,labels,confidences,kings=max(reads,key=lambda r:r[0])
+            reads.append((score,(a,b,c,d),labels,confidences,kings))
+    return max(reads,key=lambda r:r[0]) if reads else None
+
+
+def facing(labels: np.ndarray) -> str:
+    """Guess which side is at the bottom from the pawns and kings.
+
+    Diagrams are assumed to show White at the bottom unless the position
+    only makes sense the other way round.
+    """
+    rows={piece:[8-r for r in range(8) for c in range(8) if labels[r,c]==piece] for piece in "PpKk"}
+    if len(rows["P"])<3 or len(rows["p"])<3 or not rows["K"] or not rows["k"]: return "white"
+    if rows["K"][0]>=6 and rows["k"][0]<=3 and max(rows["p"])<=4 and min(rows["P"])>=5: return "black"
+    return "white"
+
+
+def uncertain_squares(confidences: np.ndarray, orientation: str="white", limit: float=.7) -> list[str]:
+    """Names of squares whose reading should be checked against the print."""
+    # Classifier output runs a1..h8 for a White-side diagram.
+    names=[]
+    for index in np.flatnonzero(confidences<limit):
+        square=int(index) if orientation=="white" else 63-int(index)
+        names.append(chess.square_name(square))
+    return names
+
+
+def position_fen(labels: np.ndarray, orientation: str="white", turn: str="w") -> str:
+    """FEN for image-ordered labels; a Black-side diagram is read rotated."""
+    return labels_to_fen(labels[::-1,::-1] if orientation=="black" else labels,turn)
+
+
+def detect_boards(rgb: np.ndarray, diagnostics: dict | None = None):
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    result=[]
+    candidates=find_boards(gray)
+    if diagnostics is not None: diagnostics.update(candidateCount=len(candidates),unread=[])
+    for box,alternates,correlation in candidates:
+        read=_read_position(gray,box,alternates)
+        if read is None: continue
+        _,rect,labels,confidences,kings=read
         if not kings or confidences.mean() < .75:
+            # A clear printed grid that could not be read can still be shown
+            # for the reader to correct by hand.
+            if diagnostics is not None and correlation>=.8:
+                diagnostics["unread"].append({"rect":list(rect),"labels":labels,"fen":labels_to_fen(labels),"confidence":float(confidences.min()),"meanConfidence":float(confidences.mean()),"orientation":"white","turnSource":"unknown","needsReview":True,"unread":True,"uncertain":uncertain_squares(confidences)})
             continue
-        fen=labels_to_fen(labels)
+        orientation=facing(labels)
+        fen=position_fen(labels,orientation)
         # A checked king can disambiguate the turn; otherwise leave it unknown.
         board=chess.Board(fen)
         turn_source="unknown"
@@ -113,9 +353,9 @@ def detect_boards(rgb: np.ndarray, diagnostics: dict | None = None):
         else:
             board.turn=chess.BLACK
             if board.is_check():
-                fen=labels_to_fen(labels,"b"); turn_source="check"
+                fen=position_fen(labels,orientation,"b"); turn_source="check"
         valid=chess.Board(fen).is_valid()
-        result.append({"rect":list(rect), "labels":labels, "fen":fen,"confidence":float(confidences.min()),"meanConfidence":float(confidences.mean()),"orientation":"white","turnSource":turn_source,"needsReview":bool(confidences.min()<.7 or not valid)})
+        result.append({"rect":list(rect), "labels":labels, "fen":fen,"confidence":float(confidences.min()),"meanConfidence":float(confidences.mean()),"orientation":orientation,"turnSource":turn_source,"needsReview":bool(confidences.min()<.7 or not valid),"uncertain":uncertain_squares(confidences,orientation)})
     return result
 
 
