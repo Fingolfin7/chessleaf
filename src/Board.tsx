@@ -18,7 +18,16 @@ export type Diagram = {
   originalUrl: string;
   backgroundUrl: string;
   sprites: Record<string, string>;
+  /** Rows as printed, top first, "1" for an empty square. */
+  rows?: string[];
+  /** Squares whose reading should be checked against the page. */
+  uncertain?: string[];
+  unread?: boolean;
+  corrected?: boolean;
+  recognizedFen?: string;
 };
+
+export type PathMove = { uci: string; san: string; fen: string };
 
 export type BoardStatus = {
   id: string;
@@ -37,6 +46,10 @@ export type BoardHandle = {
   getFen: () => string;
   playUci: (uci: string) => boolean;
   loadFen: (fen: string) => boolean;
+  /** Moves played since the position was last set, oldest first. */
+  getPath: () => PathMove[];
+  /** The position those moves began from. */
+  getStartFen: () => string;
 };
 
 type BoardProps = {
@@ -44,6 +57,8 @@ type BoardProps = {
   expanded?: boolean;
   onStatus?: (status: BoardStatus) => void;
   onActive?: () => void;
+  /** A move the reader made by hand, with the line and the position it began from. */
+  onUserMove?: (path: PathMove[], startFen: string) => void;
 };
 
 type Drag = {
@@ -83,7 +98,7 @@ const keyFor = (piece: { color: Color; type: PieceSymbol }) =>
 
 /** An artwork-only playing surface. Toolbars live outside the printed page. */
 export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
-  { diagram, expanded, onStatus, onActive },
+  { diagram, expanded, onStatus, onActive, onUserMove },
   ref,
 ) {
   const game = useMemo(() => {
@@ -97,6 +112,15 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
   const squareRefs = useRef(new Map<Square, HTMLButtonElement>());
   const statusCallback = useRef(onStatus);
   statusCallback.current = onStatus;
+  const userMoveCallback = useRef(onUserMove);
+  userMoveCallback.current = onUserMove;
+  const startFen = useRef(diagram.fen);
+  const path = (): PathMove[] =>
+    game
+      ? game
+          .history({ verbose: true })
+          .map((move) => ({ uci: move.lan, san: move.san, fen: move.after }))
+      : [];
   const dragRef = useRef<Drag | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [selected, setSelected] = useState<Square | null>(null);
@@ -126,6 +150,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       !!drag?.moved);
 
   useEffect(() => {
+    startFen.current = diagram.fen;
     setSelected(null);
     setDrag(null);
     dragRef.current = null;
@@ -167,6 +192,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       reset() {
         if (!game) return;
         game.load(diagram.fen);
+        startFen.current = diagram.fen;
         setSelected(null);
         setPromotion(null);
         setDrag(null);
@@ -180,6 +206,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         fields[1] = color;
         fields[3] = "-";
         game.load(fields.join(" "));
+        startFen.current = game.fen();
         setSelected(null);
         setPromotion(null);
         setMessage(`${color === "w" ? "White" : "Black"} to move.`);
@@ -197,8 +224,11 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
           uci.slice(0, 2) as Square,
           uci.slice(2, 4) as Square,
           uci[4] as PieceSymbol | undefined,
+          false,
         );
       },
+      getPath: path,
+      getStartFen: () => startFen.current,
       loadFen(fen) {
         if (!game) return false;
         try {
@@ -214,6 +244,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
             return false;
           }
           game.load(preview.fen());
+          startFen.current = game.fen();
           setSelected(null);
           setPromotion(null);
           setDrag(null);
@@ -232,7 +263,12 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     [game, diagram.fen],
   );
 
-  function play(from: Square, to: Square, promote?: PieceSymbol) {
+  function play(
+    from: Square,
+    to: Square,
+    promote?: PieceSymbol,
+    byReader = true,
+  ) {
     if (!game || from === to) return false;
     const candidates = game
       .moves({ square: from, verbose: true })
@@ -259,6 +295,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         return false;
       }
       game.move({ from, to, ...(promote ? { promotion: promote } : {}) });
+      if (byReader) userMoveCallback.current?.(path(), startFen.current);
       if (promotion)
         requestAnimationFrame(() => squareRefs.current.get(to)?.focus());
       setSelected(null);

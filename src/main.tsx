@@ -5,7 +5,16 @@ import {
   type Diagram,
   type BoardHandle,
   type BoardStatus,
+  type PathMove,
 } from "./Board";
+import {
+  addPath,
+  asLine,
+  removeBranch,
+  samePosition,
+  type AnalysisTree,
+  type SavedAnalysis,
+} from "./analysis";
 import "./style.css";
 import { Settings } from "./Settings";
 import {
@@ -48,6 +57,8 @@ type Move = LineMove;
 type ParsedLine = InterpretedLine & {
   diagramId: string;
   context: string;
+  /** Moves already on the board when a pasted line was read. */
+  lead?: { rootFen: string; moves: PathMove[] };
 };
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -83,6 +94,11 @@ function App() {
   const [sourceStartFen, setSourceStartFen] = useState(""),
     [extractRequest, setExtractRequest] = useState(0),
     [passageVersion, setPassageVersion] = useState(0);
+  const [analysis, setAnalysis] = useState<SavedAnalysis>({}),
+    [notice, setNotice] = useState("");
+  const analysisRef = useRef<SavedAnalysis>({}),
+    saving = useRef<Record<string, Promise<unknown>>>({});
+  analysisRef.current = analysis;
   const handles = useRef<Record<string, BoardHandle | null>>({}),
     upload = useRef<HTMLInputElement>(null),
     fileSeq = useRef(0),
@@ -91,6 +107,14 @@ function App() {
   contextRef.current = `${book?.id}:${index}:${active}`;
   const current = active ? statuses[active] : null;
   const activeDiagram = page?.boards.find((d) => d.id === active);
+  const rootTurn = (activeDiagram?.fen.split(" ")[1] ?? "w") as "w" | "b";
+  const ownTree =
+    active && activeDiagram ? analysis[active]?.[rootTurn] : undefined;
+  const ownLine =
+    ownTree && samePosition(ownTree.rootFen, activeDiagram!.fen)
+      ? asLine(ownTree)
+      : [];
+  const ownCurrent = ownTree?.nodes.find((node) => node.fen === current?.fen);
   const recognitionNotes = [
     ...(page?.warnings ?? []),
     ...new Set(page?.boards.flatMap((d) => d.warnings ?? []) ?? []),
@@ -117,8 +141,92 @@ function App() {
       setSelecting(false);
       setRects([]);
       setSelectedLink(null);
+      setNotice("");
     }
     setActive(id);
+  }
+  function storeAnalysis(diagramId: string, tree: AnalysisTree) {
+    if (!book) return;
+    const turn = tree.rootFen.split(" ")[1] as "w" | "b";
+    setAnalysis((previous) => ({
+      ...previous,
+      [diagramId]: { ...previous[diagramId], [turn]: tree },
+    }));
+    const url = `/api/books/${book.id}/analysis/${diagramId}`,
+      body = JSON.stringify({
+        rootFen: tree.rootFen,
+        nodes: tree.nodes.map(({ id, parent, uci }) => ({ id, parent, uci })),
+        current: tree.current,
+      });
+    // Saved move by move, in order, so closing the page loses nothing.
+    saving.current[diagramId] = (
+      saving.current[diagramId] ?? Promise.resolve()
+    )
+      .then(() =>
+        fetch(url, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body,
+          keepalive: true,
+        }),
+      )
+      .catch(() => {
+        /* The line stays on screen; the next move saves the whole tree again. */
+      });
+  }
+  function recordMove(diagram: Diagram, path: PathMove[], startFen: string) {
+    // Only lines that begin at the printed diagram belong to its analysis.
+    if (!samePosition(startFen, diagram.fen)) return;
+    const turn = diagram.fen.split(" ")[1] as "w" | "b";
+    const saved = analysisRef.current[diagram.id]?.[turn];
+    const base =
+      saved && samePosition(saved.rootFen, diagram.fen)
+        ? saved
+        : { rootFen: diagram.fen, nodes: [], current: null };
+    storeAnalysis(diagram.id, addPath(base, path));
+  }
+  function playOwn(sequence: Move[]) {
+    const h = active ? handles.current[active] : null;
+    if (!h || !ownTree) return;
+    if (!h.loadFen(ownTree.rootFen)) return;
+    for (const m of sequence) if (!h.playUci(m.uci)) break;
+  }
+  async function changeTurn(turn: "w" | "b") {
+    if (!book || !page || !activeDiagram) return;
+    const id = activeDiagram.id;
+    let next: Page["boards"][number] | null = null;
+    setNotice("");
+    try {
+      const response = await fetch(`/api/books/${book.id}/diagrams/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ turn }),
+      });
+      if (response.ok) next = await response.json();
+      else if (response.status === 400) {
+        setNotice((await response.json()).detail);
+        return;
+      }
+    } catch {
+      /* Offline: the choice still applies until the page is reloaded. */
+    }
+    if (!next) {
+      const fields = activeDiagram.fen.split(" ");
+      fields[1] = turn;
+      fields[3] = "-";
+      next = { ...activeDiagram, fen: fields.join(" ") };
+    }
+    const updated = next;
+    setPage((previous) =>
+      previous
+        ? {
+            ...previous,
+            boards: previous.boards.map((d) => (d.id === id ? updated : d)),
+          }
+        : previous,
+    );
+    if (sourceOpen) setSourceStartFen(updated.fen);
+    setParsed(null);
   }
   useEffect(() => {
     const last = localStorage.getItem("chessleaf:lastBook");
@@ -150,7 +258,17 @@ function App() {
     setRects([]);
     setSourceLinks([]);
     setSelectedLink(null);
+    setAnalysis({});
+    setNotice("");
     handles.current = {};
+    request<{ analysis: SavedAnalysis }>(
+      `/api/books/${book.id}/analysis?page=${index}`,
+      { signal: controller.signal },
+    )
+      .then((result) => setAnalysis(result.analysis ?? {}))
+      .catch(() => {
+        /* A page without saved analysis reads the same. */
+      });
     request<Page>(`/api/books/${book.id}/pages/${index}`, {
       signal: controller.signal,
     })
@@ -236,7 +354,11 @@ function App() {
     if (!active) return;
     setLineError("");
     setParsed(null);
-    const startFen = handles.current[active]?.getFen() ?? "",
+    const board = handles.current[active],
+      startFen = board?.getFen() ?? "",
+      lead = board
+        ? { rootFen: board.getStartFen(), moves: board.getPath() }
+        : undefined,
       diagramId = active,
       context = contextRef.current,
       seq = ++parseSeq.current;
@@ -250,7 +372,7 @@ function App() {
         },
       );
       if (seq !== parseSeq.current || context !== contextRef.current) return;
-      setParsed({ ...result, startFen, diagramId, context });
+      setParsed({ ...result, startFen, diagramId, context, lead });
       if (result.errors.length)
         setLineError(
           "Some notation could not be resolved. Only the verified moves are shown.",
@@ -267,10 +389,7 @@ function App() {
         .then(setSettings)
         .catch(() => {});
     const fields = (activeDiagram?.fen ?? "").split(" ");
-    if (fields.length >= 4) {
-      fields[1] = current?.turn ?? fields[1];
-      fields[3] = "-";
-    }
+    if (fields.length >= 4) fields[3] = "-";
     setSourceStartFen(fields.join(" "));
     setSelectedLink(null);
     setRects([]);
@@ -326,13 +445,14 @@ function App() {
       return;
     const h = handles.current[active];
     if (!h) return;
-    if (!h.loadFen(parsed.startFen)) {
+    // Replaying from the diagram keeps later moves part of one analysis.
+    if (!h.loadFen(parsed.lead?.rootFen ?? parsed.startFen)) {
       setLineError(
         "The starting position could not be restored. Check the diagram and try again.",
       );
       return;
     }
-    for (const m of sequence)
+    for (const m of [...(parsed.lead?.moves ?? []), ...sequence])
       if (!h.playUci(m.uci)) {
         setLineError(
           "This move could not be played. Check the position and available book artwork.",
@@ -344,12 +464,13 @@ function App() {
     moves: Move[],
     prefix: Move[] = [],
     depth = 0,
+    play: (sequence: Move[]) => void = playSequence,
   ): React.ReactNode {
     return moves.map((m, i) => (
       <React.Fragment key={`${depth}:${i}`}>
         <button
           type="button"
-          onClick={() => playSequence([...prefix, ...moves.slice(0, i + 1)])}
+          onClick={() => play([...prefix, ...moves.slice(0, i + 1)])}
           title={m.token}
           className={
             current?.fen === m.fen ? "passage-move-current" : undefined
@@ -361,7 +482,12 @@ function App() {
         {m.variations?.map((v, j) => (
           <span className="variation" key={j}>
             (
-            {moveButtons(v.moves, [...prefix, ...moves.slice(0, i)], depth + 1)}
+            {moveButtons(
+              v.moves,
+              [...prefix, ...moves.slice(0, i)],
+              depth + 1,
+              play,
+            )}
             )
           </span>
         ))}
@@ -392,7 +518,7 @@ function App() {
         />
       </header>
       <main
-        className={`${active ? "has-active-diagram" : ""} ${sourceOpen && parsed ? "has-source-line" : ""}`}
+        className={`${active ? "has-active-diagram" : ""} ${(sourceOpen && parsed) || ownLine.length ? "has-source-line" : ""}`}
       >
         {book && (
           <section className="reader-heading" aria-label="Book navigation">
@@ -573,6 +699,9 @@ function App() {
                         onStatus={(s) =>
                           setStatuses((prev) => ({ ...prev, [d.id]: s }))
                         }
+                        onUserMove={(path, startFen) =>
+                          recordMove(d, path, startFen)
+                        }
                       />
                       {expanded && active === d.id && (
                         <button
@@ -603,7 +732,7 @@ function App() {
               </div>
             </div>
             <section
-              className={`study-bar ${active ? "is-docked" : ""} ${expanded ? "over-modal" : ""} ${sourceOpen && parsed ? "has-line" : ""}`}
+              className={`study-bar ${active ? "is-docked" : ""} ${expanded ? "over-modal" : ""} ${(sourceOpen && parsed) || ownLine.length ? "has-line" : ""}`}
               aria-label="Diagram controls"
             >
               {active ? (
@@ -615,7 +744,8 @@ function App() {
                       {activeDiagram?.needsReview ? " · Check the reading" : ""}
                     </strong>
                     <span role="status">
-                      {current?.message ||
+                      {notice ||
+                        current?.message ||
                         (activeDiagram?.turnSource === "unknown"
                           ? "Check whose turn it is in the book."
                           : "Explore the position")}
@@ -623,24 +753,11 @@ function App() {
                   </div>
                   <div className="study-actions">
                     <label className="turn-select">
-                      <span>To move</span>
+                      <span>First to move</span>
                       <select
-                        aria-label="Side to move"
-                        value={current?.turn ?? "w"}
-                        onChange={(e) => {
-                          if (active)
-                            handles.current[active]?.setTurn(
-                              e.target.value as "w" | "b",
-                            );
-                          if (active && sourceOpen)
-                            setSourceStartFen((previous) => {
-                              const fields = previous.split(" ");
-                              fields[1] = e.target.value;
-                              fields[3] = "-";
-                              return fields.join(" ");
-                            });
-                          setParsed(null);
-                        }}
+                        aria-label="Side to move in the diagram"
+                        value={rootTurn}
+                        onChange={(e) => changeTurn(e.target.value as "w" | "b")}
                       >
                         <option value="w">White</option>
                         <option value="b">Black</option>
@@ -705,6 +822,33 @@ function App() {
                     ))}
                   </div>
                 </>
+              )}
+              {active && !!ownLine.length && (
+                <div
+                  className="study-line-navigation own-analysis"
+                  role="group"
+                  aria-label="Your analysis"
+                >
+                  <span className="analysis-label">Your analysis</span>
+                  <button type="button" onClick={() => playOwn([])}>
+                    Start
+                  </button>
+                  {moveButtons(ownLine, [], 0, playOwn)}
+                  {ownCurrent && (
+                    <button
+                      type="button"
+                      className="analysis-remove"
+                      title="Remove this move and everything after it"
+                      onClick={() => {
+                        const tree = removeBranch(ownTree!, ownCurrent.id);
+                        storeAnalysis(active, tree);
+                        handles.current[active]?.undo();
+                      }}
+                    >
+                      Remove {ownCurrent.san}
+                    </button>
+                  )}
+                </div>
               )}
               {sourceOpen && parsed && !!parsed.moves.length && (
                 <div

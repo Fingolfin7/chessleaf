@@ -13,3 +13,4 @@ tmp/
 *.pdf
 *.epub
 *.mobi
+.claude/launch.json

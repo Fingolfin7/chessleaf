@@ -198,15 +198,22 @@ h1 {
 .diagram.is-active {
   outline-color: #285e6088;
 }
+/* The enlarged board always ends above the study bar, however tall it grows. */
+main {
+  --study-bar: 96px;
+}
+main.has-source-line {
+  --study-bar: 170px;
+}
 .diagram.is-expanded {
   position: fixed;
   z-index: 51;
-  width: min(78vh, 82vw, 720px);
+  width: min(calc(100vh - var(--study-bar) - 84px), 82vw, 720px);
   height: auto;
   aspect-ratio: 1;
   left: 50%;
-  top: 45%;
-  transform: translate(-50%, -50%);
+  top: 58px;
+  transform: translateX(-50%);
   outline: 6px solid #fff;
   box-shadow: 0 20px 90px #0005;
 }
@@ -483,9 +490,14 @@ select {
     width: calc(100vw - 24px);
     padding: 12px;
   }
+  main {
+    --study-bar: 150px;
+  }
+  main.has-source-line {
+    --study-bar: 240px;
+  }
   .diagram.is-expanded {
-    width: min(88vw, 65vh);
-    top: 43%;
+    width: min(88vw, calc(100vh - var(--study-bar) - 84px));
   }
   .app-footer {
     padding: 18px 16px;
