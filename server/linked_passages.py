@@ -126,6 +126,7 @@ def create_passage_router(data_dir: Path, book_directory: Callable, process_page
                     raw = interpret_selection(data_dir, board.fen(), typed, images)
                     tree = validate_model_tree(raw, board.fen())
                     source = settings["provider"]
+                    text_source = "image"
                     warnings.append("Moves were checked for legality. Review the transcription and branch points against the highlighted passage before saving.")
                 except (AIProviderError, ValueError) as exc:
                     explanation = exc.message if isinstance(exc, AIProviderError) else str(exc)

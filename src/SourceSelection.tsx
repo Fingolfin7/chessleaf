@@ -13,7 +13,7 @@ export type InterpretedLine = {
   errors: unknown[];
   transcript?: string;
   source?: "local" | "api" | "codex";
-  textSource?: "book" | "recognised" | "typed";
+  textSource?: "book" | "recognised" | "typed" | "image";
   warnings?: string[];
   draftId?: string;
   linkDraft?: { draftId?: string; id?: string };

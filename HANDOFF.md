@@ -40,40 +40,43 @@ The first association workflow lets the reader choose a diagram and mark its pas
 
 ## Next work
 
-1. Test a real account connection and direct vision reading of an annotated scan. Provider behavior is covered with mocks. A live run requires the reader to connect their own account in Settings.
+1. Improve piece reading on print fonts (see "Known gaps" in the latest checkpoint); glyph voting across a book is the leading idea.
 2. Test physical-phone use and review the passage flow on dense, multi-column pages and books with older notation.
 3. Improve correction for uncertain positions and branch starts. Compare vision output to the actual printed passage because legal replay alone cannot verify the transcription.
 4. Evaluate automatic association after the manual linking flow is reliable across more books.
 
-## Session checkpoint, 2026-11-11 (Fable, paused mid-task)
+## Session checkpoint, 2026-11-11 (Fable)
 
-Branch `fable/recognition-editor-textlayer`, pushed. Only recognition is changed so far; everything else below is designed but not started.
+Branch `fable/recognition-editor-textlayer`, pushed, not merged. Everything below is on that branch.
 
-### Done on this branch
+### What changed
 
-- Surveyed 8 sampled pages from each of the 80 books in `C:\Users\mushu\Videos\Chess\Books`. Old detector: 695 diagrams, 28 books with none. New detector: 1,216 diagrams, 7 books with none.
-- `server/recognition.py`: diagrams are now found from the 8x8 light/dark pattern itself (`pattern_candidates`), so faint frames, coloured squares, hatching, and coordinates outside the board all work. `refine_grid` snaps to the printed square edges, `_settle` steps off two-square misalignments, `grid_quality` scores a grid from square corners. The old outline finder (`board_candidates`) is kept as a second source and as an alternate crop for doubtful reads.
-- `detect_boards` now also returns `uncertain` (square names with confidence under 0.7), a conservative Black-at-bottom guess (`facing`), and puts clear grids that could not be read into `diagnostics["unread"]`. Nothing consumes `uncertain` or `unread` yet.
-- `page_scale` upscales small-format pages (long side at least 1200 px). Page cache bumped to `page-N-v3.json`, so every page is recognised afresh. No saved links existed in the real library, so nothing was lost.
-- 96 Python tests pass. No new tests yet for the new detector functions. Frontend untouched; `npm run build` and Playwright not re-run.
+- **Finding diagrams** (`server/recognition.py`). Boards are found from the 8x8 light/dark pattern itself (`pattern_candidates`), so faint frames, coloured squares, hatching and outside coordinates all work. `refine_grid` snaps to the printed square edges, `_settle` steps off two-square misalignments, `grid_quality` scores a grid from square corners. The old outline finder (`board_candidates`) remains as a second source and alternate crop. On 8 sampled pages from each of the 80 books in `C:\Users\mushu\Videos\Chess\Books`: 695 diagrams became 1,216, and books with none went from 28 to 7. Page cache is now `page-N-v3.json`.
+- **Per-book memory** (`server/app.py`, `server/store.py`). `sprites.json` keeps the best cutout of each piece from confident readings; `scan_artwork` samples pages in a background thread on open until all twelve are found (2 to 38 pages, 3 to 28 seconds on five real books). `page_view` is the page as the reader should see it: recognised page plus book artwork plus corrections. `GET /api/books` lists earlier books; re-uploading the same file keeps one copy.
+- **Corrections** (`server/diagrams.py`, `src/PositionEditor.tsx`). `PUT /api/books/{id}/diagrams/{diagramId}` stores squares as printed (`rows`, top row first), orientation and side to move in `corrections.json`, checks the position is playable, and re-runs `recover_art` with the corrected squares. `linked_passages` receives `page_view`, so passages start from the corrected position. Boards that were found but not read are returned with `unread: true` and can be set by hand. Squares under 0.7 confidence come back as `uncertain` and are outlined in the editor.
+- **Reader analysis** (`src/analysis.ts`, `src/main.tsx`, `src/Board.tsx`). `Board` reports hand-made moves with the full line and the position it began from (`onUserMove`). The reader keeps one tree per diagram and side to move, and sends the whole tree on every change to `PUT /api/books/{id}/analysis/{diagramId}`, where it is replayed for legality and stored in `analysis.json`. Analysis of a position that is later corrected is kept on disk but no longer offered.
+- **Side to move** now belongs to the diagram ("First to move") and is saved. A passage starts from the printed diagram with that side to move, no longer with whoever is to move after exploring. One mocked test was changed to match.
+- **Text layer** (`server/textlayer.py`). `read_layer` stores word positions in `page-N-text.json` and classifies the page: `book` (real text), `ocr` (invisible text, a full-page image, OCR font names, or OCR-style figurine debris), `none`. A highlighted passage on a `book` page is read from those words. If it is strictly plain notation it is resolved locally even with a model connected; otherwise the model gets the image crops only, as before. ChessBase figurines `U+E024`..`U+E028` map to K Q R B N.
+- **Notation reader**: printed assessments (`+-`, `=`, `±` ...) and `1…` move numbers are passed over; prose is skipped only when that reads further than stopping at it.
+- **Tests**: 113 Python tests, 10 board and 20 mocked linking browser tests pass. `playwright.reader.config.ts` now uses its own port (8770) and data folder so it can never write test moves into the real library.
 
-### Known recognition gaps
+### Live model test (done, with the user's sign-in)
 
-- The tile classifier (fenshot, trained on screenshots) misreads some print fonts. Worst case seen: Gambit-style books (Nunn), where shaded white queens and bishops are read as black. Flattening the hatching does not help, and ink-density colour checks cannot separate shaded white queens from black ones (both tried and removed). Best next idea: glyph voting, where identical piece shapes across a book must share one label.
-- Still nothing found in: Tactics Time (Brennan & Carson; boards stretched non-square to fill the page), Invisible Chess Moves (diagrams are a chess font that MuPDF renders as letters). The other five zero books had no diagrams on sampled pages.
-- Five books lost one diagram each on sampled pages versus the old detector (Marin Pirc, Complete Endgame Course, Taming Wild Chess Openings, Silman Endgame Course, Ultimate Puzzle Book). Not yet investigated.
-- More diagrams are flagged `needsReview` (268 to 416), mostly newly found ones in rough scans.
+Provider `codex`, model `gpt-6-luna`, Dvoretsky PDF page index 18, two reads, both from image crops only.
+- "1 Rf4?? Kg5!" under diagram 1-6: 9 seconds, both moves verified.
+- The Moravec passage under diagram 1-4 (about ten printed lines with sidelines): 37 seconds. Main line of thirteen moves and two sidelines verified. One sub-line ("1...Kd7 2 Kg3 Ke6 3 Kh4") was attached to the wrong parent by the model and withheld by the validator, as designed. The transcript used white and black figurines correctly.
 
-### Agreed with the user this session, not started
+### Known gaps
 
-1. **Position correction editor.** Server: `PUT /api/books/{id}/diagrams/{diagramId}` taking image-order placement, orientation, and turn; re-run `recover_art` from the saved page image with the corrected labels under a fresh asset prefix; store in `corrections.json`; apply in `process_page` so `linked_passages` sees the corrected FEN. Frontend: editor over the original print with a piece palette, uncertain squares highlighted, flip board, side to move. Show `unread` diagrams as "needs correction". Persist the "To move" choice the same way (it is lost on reload today).
-2. **Save the reader's own analysis.** Per-diagram move tree with variations, autosaved and restored. Plan: `Board` reports user moves with its full path; `main.tsx` keeps a tree keyed by root FEN; `PUT /api/books/{id}/analysis/{diagramId}` re-validates legality server-side. "Follow a line" must replay from the diagram root instead of loading a mid-line FEN.
-3. **Keep artwork per book.** Book-level sprite pool (`sprites.json`, best cutout per piece, from confident reads only) merged into every page response, plus a background scan on open that samples pages until all twelve pieces are found, so "no artwork for this piece" never appears.
-4. **Library.** `GET /api/books` and a reopen list, so earlier books do not need re-uploading. Also stop re-saving a duplicate upload when the same file is opened again.
-5. **Text-layer passage reading.** Use `page.get_text("words")` for highlighted rectangles when the page has real text, instead of OCR. Findings from 14 books: an OCR layer shows as text render type 3 or one image covering the whole page (Nunn, Marin Pirc, Hawkins); born-digital books vary: plain letters (New in Chess, 100 Endgames) work as is; ChessBase/Everyman figurines are private-use characters `U+E024`..`U+E028` in font `SPAriesFig`; Quality Chess figurines come out as Latin-1 symbols (`£`, `¤`, `®`, ...) and need a per-font map; some "text" PDFs are OCR of figurines (`lt:l`, `'ii'`) and must be treated as OCR.
-6. **Live model test.** The user signed in: Settings shows provider `codex`, model `gpt-6-luna`, login present. A few real passage reads are approved. Not yet attempted.
+- The tile classifier (fenshot, trained on screenshots) misreads some print fonts. Worst seen: Gambit-style books (Nunn), where a shaded white queen is read as black. Flattening the hatching and ink-density colour checks were both tried and removed; neither separates those glyphs. Best next idea: glyph voting, where identical piece shapes across a book must share one label. The editor is the remedy meanwhile.
+- No diagrams found in Tactics Time (Brennan & Carson; boards stretched non-square to fill the page) or Invisible Chess Moves (diagrams are a chess font that MuPDF renders as letters). Five other books had no diagrams on sampled pages.
+- Five books lost one diagram each on sampled pages versus the old detector (Marin Pirc, Complete Endgame Course, Taming Wild Chess Openings, Silman Endgame Course, Ultimate Puzzle Book). Not investigated.
+- `facing` (Black at the bottom) is deliberately timid; most flipped diagrams need the editor.
+- Quality Chess text layers encode figurines as Latin-1 symbols and their EPUB is OCR debris; both fall through to the model or OCR. A per-font map would make them exact.
+- Saved passage links are not re-checked when their diagram is corrected.
+- Not yet tried on a physical phone. The editor and analysis row were checked at desktop and Pixel emulation only.
 
-Survey and probe scripts are in the session scratchpad, not the repo. Rebuild them if needed; the method is: sample pages, run `detect_boards`, write annotated pages and crop-versus-reading tiles, review by eye.
+Survey and probe scripts lived in the session scratchpad, not the repo. The method: sample pages, run `detect_boards`, write annotated pages and crop-versus-reading tiles, review by eye.
 
 ## Local development
 
