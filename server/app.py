@@ -5,7 +5,10 @@ import hashlib
 import json
 import os
 import re
+import copy
+import logging
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -16,7 +19,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from PIL import Image
+
+from .diagrams import apply_corrections, create_diagram_router
 from .recognition import detect_boards, page_scale, recover_art
+from .store import read_json, update_json
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=Path(os.environ.get("CHESSLEAF_DATA_DIR",str(ROOT/".chessleaf")))
@@ -26,6 +33,9 @@ SUPPORTED={".pdf",".epub",".mobi"}
 app=FastAPI(title="Chessleaf", docs_url="/api/docs")
 _locks:dict[str,threading.Lock]={}
 _guard=threading.Lock()
+_scans:dict[str,threading.Thread]={}
+PIECES=[colour+piece for colour in "wb" for piece in "KQRBNP"]
+log=logging.getLogger(__name__)
 
 
 def book_directory(book_id:str)->Path:
@@ -35,7 +45,7 @@ def book_directory(book_id:str)->Path:
     return directory
 
 
-def register(path:Path, original_name:str|None=None, demo=False):
+def register(path:Path, original_name:str|None=None, demo=False, uploaded=False):
     digest=hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda:stream.read(1024*1024),b""): digest.update(chunk)
@@ -55,8 +65,15 @@ def register(path:Path, original_name:str|None=None, demo=False):
     except Exception as exc: raise HTTPException(400,"Could not read this book. Choose a PDF, EPUB, or unprotected MOBI file.") from exc
     directory=DATA/book_id
     directory.mkdir(exist_ok=True)
-    record={**metadata,"source":str(path.resolve())}
+    source=path.resolve()
+    previous=read_json(directory/"book.json",{}).get("source")
+    if uploaded and previous and Path(previous).is_file() and Path(previous)!=source:
+        # The same book was opened before; keep one copy on disk.
+        path.unlink(missing_ok=True)
+        source=Path(previous)
+    record={**metadata,"source":str(source),"opened":time.time()}
     (directory/"book.json").write_text(json.dumps(record),encoding="utf-8")
+    scan_artwork(book_id)
     return metadata
 
 
@@ -89,7 +106,7 @@ async def upload_book(file:UploadFile=File(...)):
                 if total>MAX_UPLOAD: raise HTTPException(413,"Choose a book smaller than 100 MB.")
                 stream.write(chunk)
         if total==0: raise HTTPException(400,"This file is empty. Choose another book.")
-        result=register(path,original_name=name)
+        result=register(path,original_name=name,uploaded=True)
         return result
     except BaseException:
         path.unlink(missing_ok=True)
@@ -98,10 +115,85 @@ async def upload_book(file:UploadFile=File(...)):
         await file.close()
 
 
+@app.get("/api/books")
+def list_books():
+    """Books opened before, most recent first, so none needs uploading twice."""
+    books=[]
+    for record_path in DATA.glob("*/book.json"):
+        record=read_json(record_path,None)
+        if not isinstance(record,dict) or not re.fullmatch(r"[a-f0-9]{20}",str(record.get("id",""))): continue
+        if not Path(record.get("source","")).is_file(): continue
+        books.append({key:value for key,value in record.items() if key!="source"})
+    books.sort(key=lambda book:book.get("opened",0),reverse=True)
+    return {"books":books}
+
+
 @app.get("/api/books/{book_id}")
 def book_metadata(book_id:str):
-    record=json.loads((book_directory(book_id)/"book.json").read_text(encoding="utf-8"))
+    path=book_directory(book_id)/"book.json"
+    record=update_json(path,{},lambda data:{**data,"opened":time.time()})
+    scan_artwork(book_id)
     return {key:value for key,value in record.items() if key!="source"}
+
+
+def book_artwork(directory:Path)->dict:
+    """Best recovered cutout of each piece seen anywhere in this book."""
+    return read_json(directory/"sprites.json",{"pieces":{},"scanned":False})
+
+
+def remember_artwork(directory:Path,recovered:list[dict]):
+    def merge(pool):
+        pool.setdefault("pieces",{})
+        for art in recovered:
+            for key,name in art["sprites"].items():
+                score=art["scores"].get(key,0)
+                if key not in pool["pieces"] or score>pool["pieces"][key]["score"]:
+                    pool["pieces"][key]={"file":name,"score":score}
+        return pool
+    if recovered: update_json(directory/"sprites.json",{"pieces":{},"scanned":False},merge)
+
+
+def scan_artwork(book_id:str,limit:int=80):
+    """Read pages in the background until every piece has book artwork.
+
+    A diagram rarely shows all twelve pieces. Sampling the book once means a
+    promotion or an edited square can always use the printing of that book.
+    """
+    directory=DATA/book_id
+    if os.environ.get("CHESSLEAF_ART_SCAN")=="0": return
+    with _guard:
+        running=_scans.get(book_id)
+        if running and running.is_alive(): return
+        pool=book_artwork(directory)
+        if pool.get("scanned") or all(key in pool.get("pieces",{}) for key in PIECES): return
+        def work():
+            try:
+                count=read_json(directory/"book.json",{}).get("pageCount",0)
+                seen=set()
+                for step in range(min(limit,count)):
+                    # Spread samples across the whole book rather than its front matter.
+                    index=int(((step+1)*0.6180339887)%1*count)
+                    if index in seen: continue
+                    seen.add(index)
+                    try: process_page(book_id,index)
+                    except HTTPException: continue
+                    if all(key in book_artwork(directory).get("pieces",{}) for key in PIECES): break
+                    time.sleep(.05)
+                update_json(directory/"sprites.json",{"pieces":{}},lambda pool:{**pool,"scanned":True})
+            except Exception:
+                log.exception("Artwork scan failed for %s",book_id)
+        thread=threading.Thread(target=work,name=f"artwork-{book_id}",daemon=True)
+        _scans[book_id]=thread
+        thread.start()
+
+
+@app.get("/api/books/{book_id}/artwork")
+def artwork_status(book_id:str):
+    directory=book_directory(book_id)
+    pool=book_artwork(directory)
+    found=[key for key in PIECES if key in pool.get("pieces",{})]
+    running=_scans.get(book_id)
+    return {"pieces":found,"missing":[key for key in PIECES if key not in found],"scanning":bool(running and running.is_alive())}
 
 
 def process_page(book_id:str,index:int):
@@ -130,34 +222,55 @@ def process_page(book_id:str,index:int):
         try:
             diagnostics={}
             detected=detect_boards(rgb,diagnostics)
-            unread=diagnostics.get("candidateCount",0)-len(detected)
-            if unread:
-                warnings.append(f"{unread} possible diagram{'s' if unread!=1 else ''} could not be read confidently and {'are' if unread!=1 else 'is'} not playable yet.")
+            unread=diagnostics.get("unread",[])
+            missed=diagnostics.get("candidateCount",0)-len(detected)-len(unread)
+            if missed>0:
+                warnings.append(f"{missed} possible diagram{'s' if missed!=1 else ''} could not be read confidently and {'are' if missed!=1 else 'is'} not playable yet.")
+            confident=[]
             for i,board in enumerate(detected):
                 art=recover_art(rgb,board,assets,f"p{index}-b{i}")
-                board.pop("labels",None)
+                board["rows"]=["".join(row) for row in board.pop("labels")]
+                if not board["needsReview"]: confident.append(art)
                 board.update({"id":f"p{index}-b{i}","originalUrl":prefix+art["originalUrl"],"backgroundUrl":prefix+art["backgroundUrl"],"sprites":{key:prefix+filename for key,filename in art["sprites"].items()}})
                 board["warnings"]=["White is assumed to move; change the turn if the book says otherwise."] if board["turnSource"]=="unknown" else []
                 board["warnings"].append("Castling and en passant are not inferred from a diagram. Board orientation assumes White at the bottom.")
                 if board["needsReview"]: board["warnings"].append("Some pieces are uncertain. Check the position before playing.")
                 boards.append(board)
+            # A clear board that could not be read is shown so it can be set by hand.
+            for board in unread:
+                x,y,w,h=board["rect"]
+                name=f"p{index}-b{len(boards)}-original.png"
+                Image.fromarray(rgb[y:y+h,x:x+w]).save(assets/name)
+                board.update({"id":f"p{index}-b{len(boards)}","rows":["".join(row) for row in board.pop("labels")],"originalUrl":prefix+name,"backgroundUrl":prefix+name,"sprites":{},
+                              "warnings":["This diagram could not be read. Set the pieces with Correct position to play it."]})
+                boards.append(board)
             # All diagrams on the page share a style in most books. Reuse those
             # glyphs for promotions and pieces absent from one starting diagram.
             page_sprites={key:url for board in boards for key,url in board["sprites"].items()}
             for board in boards:
-                board["sprites"]={**page_sprites,**board["sprites"]}
+                if not board.get("unread"): board["sprites"]={**page_sprites,**board["sprites"]}
+            # Only confident readings teach the book-wide set of pieces.
+            remember_artwork(directory,confident)
         except Exception as exc:
             # A missing model must never prevent opening/reading the book.
             warnings.append("Diagrams could not be read on this page. You can still read the page.")
-            import logging
-            logging.getLogger(__name__).exception("Diagram recognition failed on page %s",index)
+            log.exception("Diagram recognition failed on page %s",index)
         result={"index":index,"width":pix.width,"height":pix.height,"imageUrl":prefix+image_name,"boards":boards,"warnings":warnings,"text":text,"hasText":bool(text.strip())}
         cached.write_text(json.dumps(result),encoding="utf-8")
         return result
 
 
+def page_view(book_id:str,index:int):
+    """A recognised page with everything remembered about the book applied."""
+    directory=book_directory(book_id)
+    page=copy.deepcopy(process_page(book_id,index))
+    prefix=f"/api/books/{book_id}/assets/"
+    shared={key:prefix+entry["file"] for key,entry in book_artwork(directory).get("pieces",{}).items()}
+    return apply_corrections(directory,prefix,page,shared)
+
+
 @app.get("/api/books/{book_id}/pages/{index}")
-def get_page(book_id:str,index:int): return process_page(book_id,index)
+def get_page(book_id:str,index:int): return page_view(book_id,index)
 
 
 @app.get("/api/books/{book_id}/assets/{filename}")
@@ -184,7 +297,8 @@ def parse_notation(request:NotationRequest):
 from .ai_provider import create_ai_router
 from .linked_passages import create_passage_router
 app.include_router(create_ai_router(DATA))
-app.include_router(create_passage_router(DATA, book_directory, process_page))
+app.include_router(create_passage_router(DATA, book_directory, page_view))
+app.include_router(create_diagram_router(book_directory, process_page, page_view, remember_artwork))
 
 # Register API first; the Vite build provides the installable browser frontend.
 if (ROOT/"dist").is_dir():

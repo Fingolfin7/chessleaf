@@ -440,4 +440,4 @@ def recover_art(rgb: np.ndarray, info: dict, destination: Path, prefix: str) -> 
     original=f"{prefix}-original.png"; bgname=f"{prefix}-background.png"
     Image.fromarray(crop).save(destination/original)
     Image.fromarray(background).save(destination/bgname)
-    return {"originalUrl":original,"backgroundUrl":bgname,"sprites":sprites}
+    return {"originalUrl":original,"backgroundUrl":bgname,"sprites":sprites,"scores":scores}
