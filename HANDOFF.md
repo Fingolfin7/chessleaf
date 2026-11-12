@@ -47,7 +47,7 @@ The first association workflow lets the reader choose a diagram and mark its pas
 
 ## Session checkpoint, 2026-11-11 (Fable)
 
-Branch `fable/recognition-editor-textlayer`, pushed, not merged. Everything below is on that branch.
+Merged into `main` on 2026-11-12 from branch `fable/recognition-editor-textlayer`, after GitHub CI passed on the last code commit.
 
 ### What changed
 
@@ -58,7 +58,8 @@ Branch `fable/recognition-editor-textlayer`, pushed, not merged. Everything belo
 - **Side to move** now belongs to the diagram ("First to move") and is saved. A passage starts from the printed diagram with that side to move, no longer with whoever is to move after exploring. One mocked test was changed to match.
 - **Text layer** (`server/textlayer.py`). `read_layer` stores word positions in `page-N-text.json` and classifies the page: `book` (real text), `ocr` (invisible text, a full-page image, OCR font names, or OCR-style figurine debris), `none`. A highlighted passage on a `book` page is read from those words. If it is strictly plain notation it is resolved locally even with a model connected; otherwise the model gets the image crops only, as before. ChessBase figurines `U+E024`..`U+E028` map to K Q R B N.
 - **Notation reader**: printed assessments (`+-`, `=`, `±` ...) and `1…` move numbers are passed over; prose is skipped only when that reads further than stopping at it.
-- **Tests**: 113 Python tests, 10 board and 20 mocked linking browser tests pass. `playwright.reader.config.ts` now uses its own port (8770) and data folder so it can never write test moves into the real library.
+- **Settings**: a provider chosen while saved settings were still loading used to be overwritten by them; the form now keeps the choice (this surfaced as a CI-only failure).
+- **Tests**: 113 Python tests, 10 board and 22 mocked linking browser tests pass. `playwright.reader.config.ts` now uses its own port (8770) and data folder so it can never write test moves into the real library.
 
 ### Live model test (done, with the user's sign-in)
 
