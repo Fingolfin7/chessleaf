@@ -6,7 +6,7 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL: "http://127.0.0.1:5174",
-    channel: process.env.CI ? undefined : "chrome",
+    channel: "chrome",
   },
   projects: [
     { name: "desktop", use: { viewport: { width: 1440, height: 1050 } } },
