@@ -27,6 +27,7 @@ export type SourceLink = {
   text: string;
   tree: InterpretedLine;
   createdAt?: string;
+  reviewReason?: "unmatched" | "position_changed" | null;
 };
 type Props = {
   width: number;

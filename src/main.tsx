@@ -10,11 +10,13 @@ import {
 import {
   addPath,
   asLine,
+  nodeAtPath,
   removeBranch,
   samePosition,
   type AnalysisTree,
   type SavedAnalysis,
 } from "./analysis";
+import { useAnalysisSaves } from "./analysisSaves";
 import "./style.css";
 import { Settings } from "./Settings";
 import {
@@ -118,8 +120,8 @@ function App() {
       setError((e as Error).message);
     }
   }
-  const analysisRef = useRef<SavedAnalysis>({}),
-    saving = useRef<Record<string, Promise<unknown>>>({});
+  const analysisRef = useRef<SavedAnalysis>({});
+  const analysisSaves = useAnalysisSaves();
   analysisRef.current = analysis;
   const handles = useRef<Record<string, BoardHandle | null>>({}),
     upload = useRef<HTMLInputElement>(null),
@@ -136,7 +138,38 @@ function App() {
     ownTree && samePosition(ownTree.rootFen, activeDiagram!.fen)
       ? asLine(ownTree)
       : [];
-  const ownCurrent = ownTree?.nodes.find((node) => node.fen === current?.fen);
+  const ownCurrent =
+    ownTree && current && ownLine.length
+      ? nodeAtPath(ownTree, current.startFen, current.path)
+      : undefined;
+  function passageReview(link: SourceLink) {
+    const diagram = page?.boards.find((item) => item.id === link.diagramId);
+    if (
+      !diagram ||
+      link.boardPage !== index ||
+      link.reviewReason === "unmatched"
+    )
+      return "unmatched";
+    if (diagram.unread || !samePosition(diagram.fen, link.tree.startFen))
+      return "position_changed";
+    return null;
+  }
+  const saveNotice = analysisSaves.pending.length > 0 && (
+    <div className="analysis-save-notice" role="status">
+      <span>
+        {analysisSaves.pending.some((item) => !item.local)
+          ? "Analysis couldn’t be backed up on this device. Keep this tab open until it saves."
+          : analysisSaves.pending.some((item) => item.phase === "failed")
+            ? "Analysis is backed up on this device. Saving to the library failed."
+            : "Saving analysis…"}
+      </span>
+      {analysisSaves.pending.some((item) => item.phase === "failed") && (
+        <button type="button" onClick={analysisSaves.retry}>
+          Retry analysis save
+        </button>
+      )}
+    </div>
+  );
   const recognitionNotes = [
     ...(page?.warnings ?? []),
     ...new Set(page?.boards.flatMap((d) => d.warnings ?? []) ?? []),
@@ -170,29 +203,14 @@ function App() {
   function storeAnalysis(diagramId: string, tree: AnalysisTree) {
     if (!book) return;
     const turn = tree.rootFen.split(" ")[1] as "w" | "b";
-    setAnalysis((previous) => ({
+    const previous = analysisRef.current;
+    const next = {
       ...previous,
       [diagramId]: { ...previous[diagramId], [turn]: tree },
-    }));
-    const url = `/api/books/${book.id}/analysis/${diagramId}`,
-      body = JSON.stringify({
-        rootFen: tree.rootFen,
-        nodes: tree.nodes.map(({ id, parent, uci }) => ({ id, parent, uci })),
-        current: tree.current,
-      });
-    // Saved move by move, in order, so closing the page loses nothing.
-    saving.current[diagramId] = (saving.current[diagramId] ?? Promise.resolve())
-      .then(() =>
-        fetch(url, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body,
-          keepalive: true,
-        }),
-      )
-      .catch(() => {
-        /* The line stays on screen; the next move saves the whole tree again. */
-      });
+    };
+    analysisRef.current = next;
+    setAnalysis(next);
+    analysisSaves.save({ bookId: book.id, page: index, diagramId, tree });
   }
   function recordMove(diagram: Diagram, path: PathMove[], startFen: string) {
     // Only lines that begin at the printed diagram belong to its analysis.
@@ -282,18 +300,24 @@ function App() {
     setNotice("");
     setEditing(null);
     handles.current = {};
-    request<{ analysis: SavedAnalysis }>(
-      `/api/books/${book.id}/analysis?page=${index}`,
-      { signal: controller.signal },
-    )
-      .then((result) => setAnalysis(result.analysis ?? {}))
-      .catch(() => {
-        /* A page without saved analysis reads the same. */
-      });
-    request<Page>(`/api/books/${book.id}/pages/${index}`, {
-      signal: controller.signal,
-    })
-      .then((p) => {
+    const queued = analysisSaves.merge(book.id, index, {});
+    Promise.all([
+      request<Page>(`/api/books/${book.id}/pages/${index}`, {
+        signal: controller.signal,
+      }),
+      request<{ analysis: SavedAnalysis }>(
+        `/api/books/${book.id}/analysis?page=${index}`,
+        { signal: controller.signal },
+      )
+        .then((result) => result.analysis ?? {})
+        .catch((): SavedAnalysis => ({})),
+    ])
+      .then(([p, stored]) => {
+        if (controller.signal.aborted) return;
+        const initial = { ...stored };
+        for (const [id, trees] of Object.entries(queued))
+          initial[id] = { ...initial[id], ...trees };
+        setAnalysis(analysisSaves.merge(book.id, index, initial));
         setPage(p);
         localStorage.setItem(`chessleaf:${book.id}`, String(index));
       })
@@ -469,8 +493,9 @@ function App() {
     );
   }
   function openSource(link: SourceLink) {
-    if (!book || !page?.boards.some((diagram) => diagram.id === link.diagramId))
-      return;
+    if (!book || passageReview(link) === "unmatched") return;
+    const diagram = page!.boards.find((item) => item.id === link.diagramId)!;
+    const needsReview = passageReview(link) === "position_changed";
     if (isLocalDesktop() || storedSession())
       sessionRequest<AISettings>("/api/ai/settings")
         .then(setSettings)
@@ -478,18 +503,22 @@ function App() {
     setActive(link.diagramId);
     setSelectedLink(link);
     setRects(link.rects);
-    setSourceStartFen(link.tree.startFen);
+    setSourceStartFen(needsReview ? diagram.fen : link.tree.startFen);
     setSourceOpen(true);
     setSelecting(false);
     setLineOpen(false);
     setExpanded(false);
     setExtractRequest(0);
     setLineError("");
-    setParsed({
-      ...link.tree,
-      diagramId: link.diagramId,
-      context: `${book.id}:${index}:${link.diagramId}`,
-    });
+    setParsed(
+      needsReview
+        ? null
+        : {
+            ...link.tree,
+            diagramId: link.diagramId,
+            context: `${book.id}:${index}:${link.diagramId}`,
+          },
+    );
     requestAnimationFrame(() =>
       document
         .querySelector(".passage-panel")
@@ -504,6 +533,15 @@ function App() {
       parsed.context !== contextRef.current
     )
       return;
+    if (
+      sourceOpen &&
+      (!activeDiagram || !samePosition(parsed.startFen, activeDiagram.fen))
+    ) {
+      setLineError(
+        "The diagram’s starting position changed. Read this passage again before replaying it.",
+      );
+      return;
+    }
     const h = handles.current[active];
     if (!h) return;
     // Replaying from the diagram keeps later moves part of one analysis.
@@ -586,6 +624,7 @@ function App() {
       <main
         className={`${active ? "has-active-diagram" : ""} ${(sourceOpen && parsed) || ownLine.length ? "has-source-line" : ""}`}
       >
+        {!active && saveNotice}
         {book && (
           <section className="reader-heading" aria-label="Book navigation">
             <div className="book-heading">
@@ -836,6 +875,7 @@ function App() {
                           ? "Check whose turn it is in the book."
                           : "Explore the position")}
                     </span>
+                    {saveNotice}
                   </div>
                   <div className="study-actions">
                     <label className="turn-select">
@@ -1023,6 +1063,10 @@ function App() {
                 settings={settings}
                 onSettings={() => setSettingsOpen(true)}
                 initialLink={selectedLink}
+                needsReview={
+                  !!selectedLink &&
+                  passageReview(selectedLink) === "position_changed"
+                }
                 pageImageUrl={page.imageUrl}
                 pageWidth={page.width}
                 pageHeight={page.height}
@@ -1040,6 +1084,9 @@ function App() {
                     ...previous.filter((item) => item.id !== link.id),
                     link,
                   ]);
+                  setSelectedLink((previous) =>
+                    previous?.id === link.id ? link : previous,
+                  );
                 }}
                 onClose={() => {
                   setSourceOpen(false);
@@ -1056,14 +1103,28 @@ function App() {
             {!!sourceLinks.length && (
               <section className="saved-passages" aria-label="Saved passages">
                 <span>Linked passages on this page</span>
+                {sourceLinks.some(
+                  (link) => passageReview(link) === "unmatched",
+                ) && (
+                  <p>
+                    To recover an unmatched passage, select its diagram and link
+                    the highlighted text again.
+                  </p>
+                )}
                 <div>
                   {sourceLinks.map((link, i) => (
                     <button
                       type="button"
                       key={link.id}
+                      disabled={passageReview(link) === "unmatched"}
                       onClick={() => openSource(link)}
                     >
                       Passage {i + 1}
+                      {passageReview(link) === "unmatched"
+                        ? " · Diagram unavailable"
+                        : passageReview(link) === "position_changed"
+                          ? " · Review needed"
+                          : ""}
                     </button>
                   ))}
                 </div>

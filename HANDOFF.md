@@ -74,10 +74,16 @@ Provider `codex`, model `gpt-6-luna`, Dvoretsky PDF page index 18, two reads, bo
 - Five books lost one diagram each on sampled pages versus the old detector (Marin Pirc, Complete Endgame Course, Taming Wild Chess Openings, Silman Endgame Course, Ultimate Puzzle Book). Not investigated.
 - `facing` (Black at the bottom) is deliberately timid; most flipped diagrams need the editor.
 - Quality Chess text layers encode figurines as Latin-1 symbols and their EPUB is OCR debris; both fall through to the model or OCR. A per-font map would make them exact.
-- Saved passage links are not re-checked when their diagram is corrected.
+- Saved passages are flagged when their starting position changes. Reread and save to update the existing link. Legacy IDs that referred to different locations in v2 and v3 need manual relinking.
 - Not yet tried on a physical phone. The editor and analysis row were checked at desktop and Pixel emulation only.
 
 Survey and probe scripts lived in the session scratchpad, not the repo. The method: sample pages, run `detect_boards`, write annotated pages and crop-versus-reading tiles, review by eye.
+
+## Saved-work fixes, 2026-11-13
+
+- Diagram IDs follow uniquely matching page rectangles across recognition versions and changes from unread to readable. The v4 cache seeds its ID registry from the existing v3 cache or v2 where needed. Retired IDs stay reserved.
+- Analysis removal follows the path of moves on the board, so transpositions retain separate branches. Analysis saves are queued in browser storage until the server acknowledges them. Failed saves can be retried from the reader.
+- Saved passages are checked against the current diagram before replay. Stale drafts are rejected on save, and a reread can replace the saved link in place.
 
 ## Local development
 

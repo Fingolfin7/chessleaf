@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from PIL import Image
 
 from .diagrams import apply_corrections, create_diagram_router
+from .diagram_ids import identify_diagrams
 from .recognition import detect_boards, page_scale, recover_art
 from .store import read_json, update_json, write_json
 from .textlayer import read_layer
@@ -203,7 +204,7 @@ def process_page(book_id:str,index:int):
     if not 0<=index<record["pageCount"]: raise HTTPException(404,"Page not found")
     assets=directory/"assets"
     assets.mkdir(exist_ok=True)
-    cached=directory/f"page-{index}-v3.json"
+    cached=directory/f"page-{index}-v4.json"
     with _guard: lock=_locks.setdefault(f"{book_id}:{index}",threading.Lock())
     with lock:
         if cached.exists(): return json.loads(cached.read_text(encoding="utf-8"))
@@ -225,15 +226,16 @@ def process_page(book_id:str,index:int):
             diagnostics={}
             detected=detect_boards(rgb,diagnostics)
             unread=diagnostics.get("unread",[])
+            identify_diagrams(directory,index,[*detected,*unread],pix.width,pix.height)
             missed=diagnostics.get("candidateCount",0)-len(detected)-len(unread)
             if missed>0:
                 warnings.append(f"{missed} possible diagram{'s' if missed!=1 else ''} could not be read confidently and {'are' if missed!=1 else 'is'} not playable yet.")
             confident=[]
-            for i,board in enumerate(detected):
-                art=recover_art(rgb,board,assets,f"p{index}-b{i}")
+            for board in detected:
+                art=recover_art(rgb,board,assets,f"{board['id']}-v4")
                 board["rows"]=["".join(row) for row in board.pop("labels")]
                 if not board["needsReview"]: confident.append(art)
-                board.update({"id":f"p{index}-b{i}","originalUrl":prefix+art["originalUrl"],"backgroundUrl":prefix+art["backgroundUrl"],"sprites":{key:prefix+filename for key,filename in art["sprites"].items()}})
+                board.update({"originalUrl":prefix+art["originalUrl"],"backgroundUrl":prefix+art["backgroundUrl"],"sprites":{key:prefix+filename for key,filename in art["sprites"].items()}})
                 board["warnings"]=["White is assumed to move; change the turn if the book says otherwise."] if board["turnSource"]=="unknown" else []
                 board["warnings"].append("Castling and en passant are not inferred from a diagram. Board orientation assumes White at the bottom.")
                 if board["needsReview"]: board["warnings"].append("Some pieces are uncertain. Check the position before playing.")
@@ -241,9 +243,9 @@ def process_page(book_id:str,index:int):
             # A clear board that could not be read is shown so it can be set by hand.
             for board in unread:
                 x,y,w,h=board["rect"]
-                name=f"p{index}-b{len(boards)}-original.png"
+                name=f"{board['id']}-v4-original.png"
                 Image.fromarray(rgb[y:y+h,x:x+w]).save(assets/name)
-                board.update({"id":f"p{index}-b{len(boards)}","rows":["".join(row) for row in board.pop("labels")],"originalUrl":prefix+name,"backgroundUrl":prefix+name,"sprites":{},
+                board.update({"rows":["".join(row) for row in board.pop("labels")],"originalUrl":prefix+name,"backgroundUrl":prefix+name,"sprites":{},
                               "warnings":["This diagram could not be read. Set the pieces with Correct position to play it."]})
                 boards.append(board)
             # All diagrams on the page share a style in most books. Reuse those
@@ -260,7 +262,7 @@ def process_page(book_id:str,index:int):
         # Word positions are kept apart from the page record sent to the reader.
         write_json(directory/f"page-{index}-text.json",layer)
         result={"index":index,"width":pix.width,"height":pix.height,"imageUrl":prefix+image_name,"boards":boards,"warnings":warnings,"text":text,"hasText":bool(text.strip()),"textLayer":layer["kind"]}
-        cached.write_text(json.dumps(result),encoding="utf-8")
+        write_json(cached,result)
         return result
 
 

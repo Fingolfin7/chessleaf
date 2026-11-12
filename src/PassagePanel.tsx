@@ -21,6 +21,7 @@ type Props = {
   settings: AISettings;
   onSettings: () => void;
   initialLink?: SourceLink | null;
+  needsReview?: boolean;
   onResult: (line: InterpretedLine) => void;
   onInvalidate: () => void;
   onSaved: (link: SourceLink) => void;
@@ -49,12 +50,12 @@ export function PassagePanel(props: Props) {
         : false;
   const [text, setText] = useState(initialLink?.text ?? ""),
     [result, setResult] = useState<InterpretedLine | null>(
-      initialLink?.tree ?? null,
+      props.needsReview ? null : (initialLink?.tree ?? null),
     );
   const [useModel, setUseModel] = useState(ready),
     [busy, setBusy] = useState(""),
     [error, setError] = useState(""),
-    [saved, setSaved] = useState(!!initialLink);
+    [saved, setSaved] = useState(!!initialLink && !props.needsReview);
   const request = useRef<AbortController | null>(null),
     panel = useRef<HTMLElement>(null),
     sequence = useRef(0),
@@ -164,7 +165,10 @@ export function PassagePanel(props: Props) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
-        body: JSON.stringify({ draftId }),
+        body: JSON.stringify({
+          draftId,
+          ...(initialLink ? { replaceId: initialLink.id } : {}),
+        }),
       });
       if (seq === sequence.current) {
         setSaved(true);
@@ -201,6 +205,12 @@ export function PassagePanel(props: Props) {
           ×
         </button>
       </header>
+      {props.needsReview && !result && (
+        <p className="passage-warning" role="status">
+          The diagram’s starting position changed. Read this passage again
+          before replaying it.
+        </p>
+      )}
       <div className="passage-areas">
         <div>
           <strong>

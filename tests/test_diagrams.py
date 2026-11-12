@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import server.app as reader
+from server.diagram_ids import identify_diagrams
 from server.recognition import (facing, find_boards, grid_quality, pattern_candidates, position_fen,
                                 refine_grid, uncertain_squares)
 
@@ -173,6 +174,31 @@ def test_linked_passage_starts_from_the_corrected_position(book):
     result = client.post(f"/api/books/{book}/lines/interpret", json=body)
     assert result.status_code == 200, result.text
     assert [move["san"] for move in result.json()["moves"]] == ["a4", "Kd7"]
+    url = f"/api/books/{book}/lines"
+    draft = result.json()["draftId"]
+    saved = client.post(url, json={"draftId": draft}).json()
+    corrected = client.put(f"/api/books/{book}/diagrams/p0-b0", json={"rows": rows(e1="K", e8="k", h2="P")}).json()
+    assert client.get(url).json()["links"][0]["reviewReason"] == "position_changed"
+    assert client.post(url, json={"draftId": draft}).status_code == 409
+    replacement = client.post(f"{url}/interpret", json={**body, "fen": corrected["fen"], "text": "1. h4 Kd7"}).json()
+    updated = client.post(url, json={"draftId": replacement["draftId"], "replaceId": saved["id"]})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["id"] == saved["id"]
+    assert client.get(url).json()["links"] == [updated.json()]
+
+
+def test_diagram_ids_survive_detector_order_and_unread_changes(tmp_path):
+    reader.write_json(tmp_path / "page-0-v3.json", {"width": 600, "height": 800, "boards": [
+        {"id": "p0-b0", "rect": [30, 420, 160, 160]},
+        {"id": "p0-b1", "rect": [30, 220, 160, 160], "unread": True},
+    ]})
+    found = [{"rect": [30, 20, 160, 160]}, {"rect": [32, 222, 158, 158]}, {"rect": [30, 420, 160, 160]}]
+    identify_diagrams(tmp_path, 0, found, 600, 800)
+    assert [board["id"] for board in found] == ["p0-b2", "p0-b1", "p0-b0"]
+    # A diagram disappearing does not free its ID for the next new diagram.
+    remaining = [{"rect": [30, 20, 160, 160]}, {"rect": [300, 420, 160, 160]}]
+    identify_diagrams(tmp_path, 0, remaining, 600, 800)
+    assert [board["id"] for board in remaining] == ["p0-b2", "p0-b3"]
 
 
 def test_library_lists_books_once_and_keeps_one_copy(book):

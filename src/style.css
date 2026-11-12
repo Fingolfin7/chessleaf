@@ -567,3 +567,15 @@ select {
   border-color: #d9912b;
   box-shadow: 0 0 0 1px #d9912b;
 }
+.analysis-save-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0;
+}
+.study-summary .analysis-save-notice button {
+  font-size: inherit;
+  padding: 3px 8px;
+}

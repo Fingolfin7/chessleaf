@@ -23,6 +23,23 @@ export type SavedAnalysis = Record<
 export const samePosition = (a: string, b: string) =>
   a.split(" ").slice(0, 4).join(" ") === b.split(" ").slice(0, 4).join(" ");
 
+export function nodeAtPath(
+  tree: AnalysisTree,
+  startFen: string,
+  moves: string[],
+) {
+  if (!samePosition(tree.rootFen, startFen)) return undefined;
+  let node: AnalysisNode | undefined;
+  for (const uci of moves) {
+    const parent = node?.id ?? null;
+    node = tree.nodes.find(
+      (item) => item.parent === parent && item.uci === uci,
+    );
+    if (!node) return undefined;
+  }
+  return node;
+}
+
 let counter = 0;
 const newId = () => `m${Date.now().toString(36)}${(counter++).toString(36)}`;
 
@@ -46,9 +63,16 @@ export function addPath(tree: AnalysisTree, path: PathMove[]): AnalysisTree {
 /** Remove a move together with everything played after it. */
 export function removeBranch(tree: AnalysisTree, id: string): AnalysisTree {
   const doomed = new Set([id]);
-  // Children always follow their parent in the list.
-  for (const node of tree.nodes)
-    if (node.parent && doomed.has(node.parent)) doomed.add(node.id);
+  const children = new Map<string, string[]>();
+  for (const node of tree.nodes) {
+    if (node.parent) {
+      const list = children.get(node.parent) ?? [];
+      list.push(node.id);
+      children.set(node.parent, list);
+    }
+  }
+  for (const parent of doomed)
+    for (const child of children.get(parent) ?? []) doomed.add(child);
   return {
     ...tree,
     nodes: tree.nodes.filter((node) => !doomed.has(node.id)),

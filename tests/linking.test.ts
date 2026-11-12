@@ -597,6 +597,138 @@ test("saved analysis is offered again when the page is reopened", async ({
   ).toBeVisible();
 });
 
+test("removing a transposition removes the path actually played", async ({
+  page,
+}) => {
+  const nodes = [
+    ["Kf2", "Ke7", "Ke3", "Ke8"],
+    ["Kd2", "Ke7", "Ke3", "Ke8"],
+  ].flatMap((line, branch) => {
+    const game = new Chess(fen);
+    return line.map((san, i) => {
+      const move = game.move(san);
+      return {
+        id: `${branch}-${i}`,
+        parent: i ? `${branch}-${i - 1}` : null,
+        uci: move.lan,
+        san,
+        fen: game.fen(),
+      };
+    });
+  });
+  expect(nodes[3].fen).toBe(nodes[7].fen);
+  const mock = await mockAPI(
+    page,
+    {},
+    { "diagram-1": { w: { rootFen: fen, current: null, nodes } } },
+  );
+  await page.goto("/");
+  await page
+    .getByRole("gridcell", { name: "e2 white pawn", exact: true })
+    .click();
+  const own = page.getByRole("group", { name: "Your analysis" });
+  await own
+    .locator(".variation")
+    .getByRole("button", { name: "Ke8", exact: true })
+    .click();
+  await own.getByRole("button", { name: "Remove Ke8", exact: true }).click();
+  await expect(
+    own.locator(".variation").getByRole("button", { name: "Ke8", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    own.getByRole("button", { name: "Ke8", exact: true }),
+  ).toHaveCount(1);
+  await expect
+    .poll(() =>
+      mock.calls
+        .find(
+          (call) => call.method === "PUT" && call.path.includes("/analysis/"),
+        )
+        ?.body.nodes.map((node: { id: string }) => node.id),
+    )
+    .toEqual(nodes.slice(0, -1).map((node) => node.id));
+});
+
+test("failed analysis saves persist across reload and can be retried", async ({
+  page,
+}) => {
+  await mockAPI(page);
+  let fail = true;
+  await page.route("**/analysis/diagram-1", (route) =>
+    fail
+      ? route.fulfill({ status: 503, json: { detail: "Offline" } })
+      : route.fulfill({ json: route.request().postDataJSON() }),
+  );
+  await page.goto("/");
+  await page
+    .getByRole("gridcell", { name: "e2 white pawn", exact: true })
+    .click();
+  await page.getByRole("gridcell", { name: "e4 empty", exact: true }).click();
+  const retry = page.getByRole("button", { name: "Retry analysis save" });
+  await expect(retry).toBeVisible();
+  await page.reload();
+  await expect(retry).toBeVisible();
+  await page
+    .getByRole("gridcell", { name: "e2 white pawn", exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole("group", { name: "Your analysis" })
+      .getByRole("button", { name: "e4", exact: true }),
+  ).toBeVisible();
+  fail = false;
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          Object.keys(localStorage).filter((key) =>
+            key.startsWith("chessleaf:analysis-save:"),
+          ).length,
+      ),
+    )
+    .toBe(0);
+});
+
+test("a saved passage from an older position must be read again", async ({
+  page,
+}) => {
+  const mock = await mockAPI(page);
+  mock.links.push({
+    id: "previous-passage",
+    diagramId: "diagram-1",
+    boardPage: 0,
+    sourcePage: 0,
+    rects: [],
+    text: "1. e4",
+    tree: { ...tree(), startFen: fen.replace(" w ", " b ") },
+  });
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Passage 1 · Review needed", exact: true })
+    .click();
+  await expect(
+    page.getByText("The diagram’s starting position changed.", {
+      exact: false,
+    }),
+  ).toBeVisible();
+  await expect(page.locator(".passage-panel .move-list button")).toHaveCount(0);
+  await expect(page.getByLabel("Passage text")).toHaveValue("1. e4");
+  await page.getByRole("button", { name: "Read passage", exact: true }).click();
+  expect(
+    mock.calls.find((call) => call.path.endsWith("/lines/interpret"))?.body.fen,
+  ).toBe(fen);
+  await page
+    .getByRole("button", { name: "Save passage link", exact: true })
+    .click();
+  expect(
+    mock.calls.find(
+      (call) => call.path.endsWith("/lines") && call.method === "POST",
+    )?.body.replaceId,
+  ).toBe("previous-passage");
+});
+
 test("a misread diagram is corrected over the print and saved", async ({
   page,
 }) => {

@@ -37,6 +37,8 @@ export type BoardStatus = {
   selected: string | null;
   message: string;
   fen: string;
+  startFen: string;
+  path: string[];
 };
 
 export type BoardHandle = {
@@ -177,6 +179,8 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       selected,
       message: message || stateMessage,
       fen: game.fen(),
+      startFen: startFen.current,
+      path: path().map((move) => move.uci),
     });
   }, [game, diagram.id, revision, selected, message]);
 

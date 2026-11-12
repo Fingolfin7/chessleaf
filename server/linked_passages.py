@@ -35,6 +35,7 @@ class InterpretRequest(BaseModel):
 
 class SaveRequest(BaseModel):
     draftId: str = Field(min_length=20, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
+    replaceId: str | None = Field(default=None, min_length=20, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
 
 
 def _write_json(path: Path, data):
@@ -50,6 +51,14 @@ def _write_json(path: Path, data):
 def create_passage_router(data_dir: Path, book_directory: Callable, process_page: Callable,
                           page_text: Callable | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/books/{book_id}/lines", tags=["Linked passages"])
+
+    def link_status(link: dict, boards: dict) -> str | None:
+        diagram = boards.get(link["diagramId"])
+        if not diagram or (diagram.get("legacyIdConflict") and not link.get("diagramRect")):
+            return "unmatched"
+        if diagram.get("unread") or diagram["fen"].split()[:4] != link["tree"]["startFen"].split()[:4]:
+            return "position_changed"
+        return None
 
     @router.post("/interpret")
     def read_passage(book_id: str, body: InterpretRequest, request: Request):
@@ -151,6 +160,7 @@ def create_passage_router(data_dir: Path, book_directory: Callable, process_page
         # only this opaque draft id, never a replacement FEN or fabricated tree.
         draft_id = secrets.token_urlsafe(24)
         draft = {"id": draft_id, "diagramId": body.diagramId, "boardPage": body.boardPage,
+                 "diagramRect": diagram.get("rect"),
                  "sourcePage": body.sourcePage, "rects": rects,
                  "text": tree["transcript"], "tree": tree, "source": source,
                  "warnings": warnings, "createdAt": time.time()}
@@ -170,7 +180,20 @@ def create_passage_router(data_dir: Path, book_directory: Callable, process_page
         directory = book_directory(book_id)
         with _LOCK:
             links = json.loads((directory / "lines.json").read_text(encoding="utf-8")) if (directory / "lines.json").exists() else []
-        return {"links": [link for link in links if sourcePage is None or link["sourcePage"] == sourcePage]}
+        pages = {}
+        result = []
+        for link in links:
+            if sourcePage is not None and link["sourcePage"] != sourcePage:
+                continue
+            index = link["boardPage"]
+            if index not in pages:
+                try:
+                    pages[index] = {board["id"]: board for board in process_page(book_id, index)["boards"]}
+                except HTTPException:
+                    pages[index] = {}
+            reason = link_status(link, pages[index])
+            result.append({**link, "reviewReason": reason} if reason else link)
+        return {"links": result}
 
     @router.post("")
     def save_link(book_id: str, body: SaveRequest):
@@ -184,8 +207,18 @@ def create_passage_router(data_dir: Path, book_directory: Callable, process_page
                 raise HTTPException(410, "This passage preview expired. Read it again before saving.")
             if not draft["tree"]["moves"]:
                 raise HTTPException(400, "No verified moves are available to save. Edit the passage and read it again.")
+            boards = {board["id"]: board for board in process_page(book_id, draft["boardPage"])["boards"]}
+            if link_status(draft, boards):
+                raise HTTPException(409, "The diagram has changed. Read the passage from its current starting position before saving.")
             store = directory / "lines.json"
             links = json.loads(store.read_text(encoding="utf-8")) if store.exists() else []
+            if body.replaceId:
+                existing = next((link for link in links if link["id"] == body.replaceId), None)
+                if existing is None or any(existing[key] != draft[key] for key in ("diagramId", "boardPage", "sourcePage")):
+                    raise HTTPException(409, "The saved passage no longer matches this diagram.")
+                updated = {**draft, "id": existing["id"]}
+                _write_json(store, [updated if link["id"] == existing["id"] else link for link in links])
+                return updated
             if any(link["id"] == draft["id"] for link in links):
                 return next(link for link in links if link["id"] == draft["id"])
             links.append(draft)
