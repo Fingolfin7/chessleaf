@@ -33,12 +33,14 @@ export function Settings({
     [notice, setNotice] = useState("");
   const dialog = useRef<HTMLDivElement>(null),
     close = useRef<HTMLButtonElement>(null);
-  const alive = useRef(true);
+  const alive = useRef(true),
+    // A choice made while saved settings are still loading must survive them.
+    chosen = useRef(false);
   async function refresh(keepSelection = false) {
     const value = await sessionRequest<AISettings>("/api/ai/settings");
     if (alive.current) {
       setSettings((previous) =>
-        keepSelection
+        keepSelection || chosen.current
           ? { ...value, provider: previous.provider, model: previous.model }
           : value,
       );
@@ -199,12 +201,13 @@ export function Settings({
               <select
                 aria-label="Read passages with"
                 value={settings.provider}
-                onChange={(e) =>
+                onChange={(e) => {
+                  chosen.current = true;
                   setSettings({
                     ...settings,
                     provider: e.target.value as AISettings["provider"],
-                  })
-                }
+                  });
+                }}
               >
                 <option value="local">Local backup (no model)</option>
                 <option value="api">OpenAI API key</option>
@@ -222,9 +225,10 @@ export function Settings({
                 <input
                   aria-label="Model"
                   value={settings.model}
-                  onChange={(e) =>
-                    setSettings({ ...settings, model: e.target.value })
-                  }
+                  onChange={(e) => {
+                    chosen.current = true;
+                    setSettings({ ...settings, model: e.target.value });
+                  }}
                   required
                   spellCheck={false}
                   list="chessleaf-models"

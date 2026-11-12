@@ -648,3 +648,35 @@ test("a misread diagram is corrected over the print and saved", async ({
     page.getByRole("gridcell", { name: "d4 white pawn", exact: true }),
   ).toBeVisible();
 });
+
+test("a provider chosen while saved settings are still loading is kept", async ({
+  page,
+}) => {
+  await mockAPI(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  // Registered last, so it answers the settings request before the mock does.
+  await page.route("**/api/ai/settings", async (route) => {
+    await held;
+    await route.fulfill({
+      json: {
+        provider: "local",
+        model: "gpt-6-luna",
+        hasApiKey: false,
+        hasCodexLogin: false,
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByLabel("Read passages with", { exact: true })
+    .selectOption("codex");
+  release();
+  await expect(
+    page.getByRole("button", { name: "Connect Codex", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByLabel("Read passages with", { exact: true }),
+  ).toHaveValue("codex");
+});
