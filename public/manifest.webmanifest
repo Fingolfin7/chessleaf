@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "Chessleaf",
+  "short_name": "Chessleaf",
+  "description": "Chess books, brought to life. Play the diagrams without leaving the page.",
+  "display": "standalone",
+  "start_url": "/",
+  "scope": "/",
+  "theme_color": "#285e60",
+  "background_color": "#edf1f3",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

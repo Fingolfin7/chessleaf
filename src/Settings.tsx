@@ -8,6 +8,7 @@ import {
   storedSession,
 } from "./ai";
 import "./settings.css";
+import { InstallChessleaf } from "./PwaControls";
 
 type Login = {
   loginId: string;
@@ -127,6 +128,7 @@ export function Settings({
             ×
           </button>
         </header>
+        <InstallChessleaf />
         {error && (
           <p className="settings-error" role="alert">
             {error}
