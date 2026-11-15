@@ -127,7 +127,7 @@ No model calls. Prototype `server/association.py` (pure functions, no routes), t
 
 ### Checks on the merged branch
 
-179 Python tests; production build; browser suites: board and engine 21, linking 36 (desktop and Pixel), PWA 10, reader 8 and live linking 2 with the private Dvoretsky PDF in isolated data folders. GitHub CI passed pytest, build, board and linking on the merged code; its PWA step failed only because the runner has no `.venv`, fixed by `CHESSLEAF_PYTHON: python` in `checks.yml` (check the next run). On a cold dev server the first board test can time out locally; a second run passes.
+179 Python tests; production build; browser suites: board and engine 21, linking 36 (desktop and Pixel), PWA 10, reader 8 and live linking 2 with the private Dvoretsky PDF in isolated data folders. GitHub CI passes on `ec6bb57`: pytest, build, board and engine, linking, and the PWA suite (which needed `CHESSLEAF_PYTHON: python` in `checks.yml`, since the runner has no `.venv`). One old linking test checked for the side-to-move save without waiting for it and failed once in CI; it now waits. On a cold dev server the first browser test can time out locally; a second run passes.
 
 ### Not done
 
