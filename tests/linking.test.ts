@@ -427,9 +427,14 @@ test("source interpretation uses the printed position and the diagram's side to 
   await page.getByRole("gridcell", { name: "e4 empty", exact: true }).click();
   // Exploring does not change who moves first in the printed diagram.
   await page.getByLabel("Side to move in the diagram").selectOption("b");
-  expect(
-    mock.calls.find((call) => call.path.endsWith("/diagrams/diagram-1"))!.body,
-  ).toEqual({ turn: "b" });
+  // The save follows the choice; wait for it rather than expect it at once.
+  await expect
+    .poll(
+      () =>
+        mock.calls.find((call) => call.path.endsWith("/diagrams/diagram-1"))
+          ?.body,
+    )
+    .toEqual({ turn: "b" });
   await page.getByRole("button", { name: "Link passage", exact: true }).click();
   await page
     .getByRole("button", { name: "Review passage", exact: true })
