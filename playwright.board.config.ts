@@ -3,7 +3,7 @@ import { defineConfig } from "@playwright/test";
 const port = 5173 + Number(process.env.CHESSLEAF_PORT_OFFSET ?? 0);
 export default defineConfig({
   testDir: "./tests",
-  testMatch: "board.test.ts",
+  testMatch: ["board.test.ts", "engine.test.ts"],
   fullyParallel: false,
   timeout: 60_000,
   use: {
