@@ -79,7 +79,7 @@ def register(path:Path, original_name:str|None=None, demo=False, uploaded=False)
         path.unlink(missing_ok=True)
         source=Path(previous)
     record={**metadata,"source":str(source),"opened":time.time()}
-    (directory/"book.json").write_text(json.dumps(record),encoding="utf-8")
+    write_json(directory/"book.json",record)
     scan_artwork(book_id)
     return metadata
 
@@ -244,8 +244,9 @@ def process_page(book_id:str,index:int,samples:list|None=None):
     diagram's squares and tile-model reading are added to that list.
     """
     directory=book_directory(book_id)
-    record=json.loads((directory/"book.json").read_text(encoding="utf-8"))
-    if not 0<=index<record["pageCount"]: raise HTTPException(404,"Page not found")
+    # Read under the store's lock: the record is rewritten whenever the book is opened.
+    record=read_json(directory/"book.json",None)
+    if not record or not 0<=index<record["pageCount"]: raise HTTPException(404,"Page not found")
     assets=directory/"assets"
     assets.mkdir(exist_ok=True)
     cached=directory/f"page-{index}-v4.json"

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import secrets
 import threading
+import time
 
 _LOCK = threading.RLock()
 
@@ -26,7 +27,15 @@ def write_json(path: Path, data) -> None:
         try:
             with temporary.open("w", encoding="utf-8") as stream:
                 json.dump(data, stream, ensure_ascii=False)
-            os.replace(temporary, path)
+            for attempt in range(6):
+                try:
+                    os.replace(temporary, path)
+                    break
+                except PermissionError:
+                    # Windows refuses while a scanner or indexer has the file open.
+                    if attempt == 5:
+                        raise
+                    time.sleep(.05 * (attempt + 1))
         finally:
             temporary.unlink(missing_ok=True)
 
