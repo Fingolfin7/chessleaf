@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="t d">
+<title id="t">Chessleaf overview</title><desc id="d">A printed book diagram becomes a playable board: follow the author, explore your own line, and ask the engine.</desc>
+<defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#1f3b3c" flood-opacity=".14"/></filter><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#285e60"/></marker><pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="#c3c6ad"/><line x1="0" y1="0" x2="0" y2="4" stroke="#a9ad91" stroke-width="1.4"/></pattern></defs>
+<rect width="960" height="400" rx="20" fill="#eef2ef"/>
+<g filter="url(#sh)"><rect x="44" y="34" width="330" height="332" rx="6" fill="#f8f5ec"/></g>
+<text x="72" y="68" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" letter-spacing="1.5" font-weight="700" fill="#5c6f6c">CHAPTER 3 · THE ACTIVE KNIGHT</text>
+<rect x="72" y="82" width="270" height="4" rx="2" fill="#d6d3c4"/>
+<rect x="72" y="93" width="250" height="4" rx="2" fill="#d6d3c4"/>
+<rect x="72" y="104" width="262" height="4" rx="2" fill="#d6d3c4"/>
+<rect x="114" y="124" width="188" height="188" fill="none" stroke="#1f3b3c" stroke-width="1.5"/>
+<rect x="139" y="126" width="23" height="23" fill="url(#hatch)"/>
+<rect x="185" y="126" width="23" height="23" fill="url(#hatch)"/>
+<rect x="231" y="126" width="23" height="23" fill="url(#hatch)"/>
+<rect x="277" y="126" width="23" height="23" fill="url(#hatch)"/>
+<rect x="116" y="149" width="23" height="23" fill="url(#hatch)"/>
+<rect x="162" y="149" width="23" height="23" fill="url(#hatch)"/>
+<rect x="208" y="149" width="23" height="23" fill="url(#hatch)"/>
+<rect x="254" y="149" width="23" height="23" fill="url(#hatch)"/>
+<rect x="139" y="172" width="23" height="23" fill="url(#hatch)"/>
+<rect x="185" y="172" width="23" height="23" fill="url(#hatch)"/>
+<rect x="231" y="172" width="23" height="23" fill="url(#hatch)"/>
+<rect x="277" y="172" width="23" height="23" fill="url(#hatch)"/>
+<rect x="116" y="195" width="23" height="23" fill="url(#hatch)"/>
+<rect x="162" y="195" width="23" height="23" fill="url(#hatch)"/>
+<rect x="208" y="195" width="23" height="23" fill="url(#hatch)"/>
+<rect x="254" y="195" width="23" height="23" fill="url(#hatch)"/>
+<rect x="139" y="218" width="23" height="23" fill="url(#hatch)"/>
+<rect x="185" y="218" width="23" height="23" fill="url(#hatch)"/>
+<rect x="231" y="218" width="23" height="23" fill="url(#hatch)"/>
+<rect x="277" y="218" width="23" height="23" fill="url(#hatch)"/>
+<rect x="116" y="241" width="23" height="23" fill="url(#hatch)"/>
+<rect x="162" y="241" width="23" height="23" fill="url(#hatch)"/>
+<rect x="208" y="241" width="23" height="23" fill="url(#hatch)"/>
+<rect x="254" y="241" width="23" height="23" fill="url(#hatch)"/>
+<rect x="139" y="264" width="23" height="23" fill="url(#hatch)"/>
+<rect x="185" y="264" width="23" height="23" fill="url(#hatch)"/>
+<rect x="231" y="264" width="23" height="23" fill="url(#hatch)"/>
+<rect x="277" y="264" width="23" height="23" fill="url(#hatch)"/>
+<rect x="116" y="287" width="23" height="23" fill="url(#hatch)"/>
+<rect x="162" y="287" width="23" height="23" fill="url(#hatch)"/>
+<rect x="208" y="287" width="23" height="23" fill="url(#hatch)"/>
+<rect x="254" y="287" width="23" height="23" fill="url(#hatch)"/>
+<g transform="translate(219.5 138.1) scale(1.05)" fill="#1b2524" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><path d="M0 -9.4 V-5.6 M-1.8 -7.6 H1.8" fill="none" stroke-width="1.4"/><path d="M0 -4.6 C3.6 -6.6 7.4 -3.4 4.6 1.6 L3.8 3.4 H-3.8 L-4.6 1.6 C-7.4 -3.4 -3.6 -6.6 0 -4.6 Z"/><rect x="-5.6" y="3.4" width="11.2" height="4" rx="1.2"/></g>
+<g transform="translate(242.5 161.1) scale(1.05)" fill="#1b2524" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><circle cx="0" cy="-4.5" r="3.2"/><path d="M-3 -1.5 Q0 -0.5 3 -1.5 L4.5 5 H-4.5 Z"/><rect x="-6" y="5" width="12" height="2.6" rx="1"/></g>
+<g transform="translate(265.5 161.1) scale(1.05)" fill="#1b2524" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><circle cx="0" cy="-4.5" r="3.2"/><path d="M-3 -1.5 Q0 -0.5 3 -1.5 L4.5 5 H-4.5 Z"/><rect x="-6" y="5" width="12" height="2.6" rx="1"/></g>
+<g transform="translate(288.5 161.1) scale(1.05)" fill="#1b2524" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><circle cx="0" cy="-4.5" r="3.2"/><path d="M-3 -1.5 Q0 -0.5 3 -1.5 L4.5 5 H-4.5 Z"/><rect x="-6" y="5" width="12" height="2.6" rx="1"/></g>
+<g transform="translate(173.5 184.1) scale(1.05)" fill="#1b2524" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><path d="M-4.5 7.4 C-4.8 3 -2 1 -1.2 -1.2 C-3 -0.6 -4.8 0.6 -6 -0.4 C-6.6 -2.4 -4 -5.6 -1.6 -7.4 L-1.2 -9.2 L0.6 -7.6 C4.6 -7 6.6 -2.8 6.4 7.4 Z"/></g>
+<g transform="translate(196.5 207.1) scale(1.05)" fill="#1b2524" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><circle cx="0" cy="-4.5" r="3.2"/><path d="M-3 -1.5 Q0 -0.5 3 -1.5 L4.5 5 H-4.5 Z"/><rect x="-6" y="5" width="12" height="2.6" rx="1"/></g>
+<g transform="translate(196.5 138.1) scale(1.05)" fill="#1b2524" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><path d="M-6.2 -5 L-3.6 3 H3.6 L6.2 -5 L3 -1 L1.6 -7 L0 -1.6 L-1.6 -7 L-3 -1 Z"/><rect x="-5.6" y="3.4" width="11.2" height="4" rx="1.2"/></g>
+<g transform="translate(288.5 138.1) scale(1.05)" fill="#1b2524" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><path d="M-5.5 -7.5 H-3.2 V-5.6 H-1.1 V-7.5 H1.1 V-5.6 H3.2 V-7.5 H5.5 V-3.5 H3.8 V3.8 H-3.8 V-3.5 H-5.5 Z"/><rect x="-6.5" y="3.8" width="13" height="3.6" rx="1"/></g>
+<g transform="translate(219.5 230.1) scale(1.05)" fill="#ffffff" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><circle cx="0" cy="-4.5" r="3.2"/><path d="M-3 -1.5 Q0 -0.5 3 -1.5 L4.5 5 H-4.5 Z"/><rect x="-6" y="5" width="12" height="2.6" rx="1"/></g>
+<g transform="translate(242.5 276.1) scale(1.05)" fill="#ffffff" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><circle cx="0" cy="-4.5" r="3.2"/><path d="M-3 -1.5 Q0 -0.5 3 -1.5 L4.5 5 H-4.5 Z"/><rect x="-6" y="5" width="12" height="2.6" rx="1"/></g>
+<g transform="translate(265.5 276.1) scale(1.05)" fill="#ffffff" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><circle cx="0" cy="-4.5" r="3.2"/><path d="M-3 -1.5 Q0 -0.5 3 -1.5 L4.5 5 H-4.5 Z"/><rect x="-6" y="5" width="12" height="2.6" rx="1"/></g>
+<g transform="translate(288.5 276.1) scale(1.05)" fill="#ffffff" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><circle cx="0" cy="-4.5" r="3.2"/><path d="M-3 -1.5 Q0 -0.5 3 -1.5 L4.5 5 H-4.5 Z"/><rect x="-6" y="5" width="12" height="2.6" rx="1"/></g>
+<g transform="translate(265.5 299.1) scale(1.05)" fill="#ffffff" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><path d="M0 -9.4 V-5.6 M-1.8 -7.6 H1.8" fill="none" stroke-width="1.4"/><path d="M0 -4.6 C3.6 -6.6 7.4 -3.4 4.6 1.6 L3.8 3.4 H-3.8 L-4.6 1.6 C-7.4 -3.4 -3.6 -6.6 0 -4.6 Z"/><rect x="-5.6" y="3.4" width="11.2" height="4" rx="1.2"/></g>
+<g transform="translate(242.5 299.1) scale(1.05)" fill="#ffffff" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><path d="M-5.5 -7.5 H-3.2 V-5.6 H-1.1 V-7.5 H1.1 V-5.6 H3.2 V-7.5 H5.5 V-3.5 H3.8 V3.8 H-3.8 V-3.5 H-5.5 Z"/><rect x="-6.5" y="3.8" width="13" height="3.6" rx="1"/></g>
+<g transform="translate(196.5 253.1) scale(1.05)" fill="#ffffff" stroke="#1b2524" stroke-width="1.05" stroke-linejoin="round"><path d="M0 -9 C3.4 -6 4.4 -3 2.6 0.4 H-2.6 C-4.4 -3 -3.4 -6 0 -9 Z"/><path d="M-2.6 0.4 H2.6 L3.8 4 H-3.8 Z"/><rect x="-6" y="4.4" width="12" height="3" rx="1"/></g>
+<rect x="232.5" y="242.5" width="20" height="20" fill="none" stroke="#285e60" stroke-width="2" stroke-dasharray="3 2"/>
+<path d="M242.5 252.5 Q266.5 234.5 265.5 214.5" fill="none" stroke="#285e60" stroke-width="2.4" marker-end="url(#ar)"/>
+<circle cx="265.5" cy="206.5" r="13" fill="#ffffff" stroke="#285e60" stroke-width="2"/>
+<g transform="translate(265.5 207.1) scale(0.95)" fill="#ffffff" stroke="#1b2524" stroke-width="1.16" stroke-linejoin="round"><path d="M-4.5 7.4 C-4.8 3 -2 1 -1.2 -1.2 C-3 -0.6 -4.8 0.6 -6 -0.4 C-6.6 -2.4 -4 -5.6 -1.6 -7.4 L-1.2 -9.2 L0.6 -7.6 C4.6 -7 6.6 -2.8 6.4 7.4 Z"/></g>
+<text x="209.0" y="334" text-anchor="middle" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="10" letter-spacing="1.2" font-weight="700" fill="#5c6f6c">WHITE TO MOVE</text>
+<text x="72" y="360" font-family="Georgia, 'Times New Roman', serif" font-size="15" fill="#1f3b3c"><tspan font-weight="700">14 Ng5!</tspan> <tspan font-style="italic">(14 Bb5 Ne7)</tspan> 14…h6</text>
+<path d="M394 200.0 H444" stroke="#285e60" stroke-width="2.5" marker-end="url(#ar)"/>
+<g filter="url(#sh)"><rect x="464" y="46" width="452" height="92" rx="14" fill="#ffffff"/></g>
+<rect x="486" y="68" width="48" height="48" rx="12" fill="#e2ece8"/>
+<rect x="496" y="81" width="28" height="4" rx="2" fill="#285e60" opacity="1"/>
+<rect x="502" y="90" width="20" height="4" rx="2" fill="#285e60" opacity="0.55"/>
+<rect x="496" y="99" width="24" height="4" rx="2" fill="#285e60" opacity="1"/>
+<text x="552" y="82" font-family="Georgia, 'Times New Roman', serif" font-size="19" fill="#1f3b3c">Follow the author</text>
+<text x="552" y="104" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6f6c">Main line and sidelines read from the page,</text>
+<text x="552" y="121" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6f6c">replayed for legality, reviewed before saving.</text>
+<g filter="url(#sh)"><rect x="464" y="152" width="452" height="92" rx="14" fill="#ffffff"/></g>
+<rect x="486" y="174" width="48" height="48" rx="12" fill="#e2ece8"/>
+<path d="M498 210 V186 M498 198 H510 V188 M510 198 V210 H522" fill="none" stroke="#285e60" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="498" cy="186" r="3.6" fill="#285e60"/>
+<circle cx="498" cy="210" r="3.6" fill="#285e60"/>
+<circle cx="510" cy="188" r="3.6" fill="#285e60"/>
+<circle cx="522" cy="210" r="3.6" fill="#285e60"/>
+<text x="552" y="188" font-family="Georgia, 'Times New Roman', serif" font-size="19" fill="#1f3b3c">Explore your own line</text>
+<text x="552" y="210" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6f6c">Move the printed pieces. Branches are saved</text>
+<text x="552" y="227" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6f6c">against the diagram and its starting position.</text>
+<g filter="url(#sh)"><rect x="464" y="258" width="452" height="92" rx="14" fill="#ffffff"/></g>
+<rect x="486" y="280" width="48" height="48" rx="12" fill="#e2ece8"/>
+<rect x="504" y="289" width="12" height="30" rx="2" fill="#26302f"/><rect x="504" y="301" width="12" height="18" rx="2" fill="#ffffff" stroke="#26302f" stroke-width="1.2"/>
+<text x="510" y="286" text-anchor="middle" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="8" font-weight="700" fill="#285e60">+0.8</text>
+<text x="552" y="294" font-family="Georgia, 'Times New Roman', serif" font-size="19" fill="#1f3b3c">Ask for a second opinion</text>
+<text x="552" y="316" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6f6c">Stockfish 19 in the browser, off until you</text>
+<text x="552" y="333" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#5c6f6c">switch it on: evaluation, depth, best line.</text>
+</svg>

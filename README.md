@@ -13,6 +13,8 @@ This is an early working prototype. Recognition can be wrong; the position edito
 
 ## A reading desk, with a chessboard inside
 
+<p align="center"><img src="docs/chessleaf-overview.svg" width="860" alt="A printed book diagram becomes a playable board: follow the author's lines, explore your own, and ask Stockfish for a second opinion."></p>
+
 | | |
 |---|---|
 | **Your books** | PDF, scanned PDF, EPUB, and DRM-free MOBI. Reopen books from your library. |
