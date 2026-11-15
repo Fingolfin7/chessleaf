@@ -1,18 +1,22 @@
 import { defineConfig, devices } from "@playwright/test";
 import { resolve } from "node:path";
 
-const python = resolve(
-  process.platform === "win32"
-    ? ".venv/Scripts/python.exe"
-    : ".venv/bin/python",
-);
+const python =
+  process.env.CHESSLEAF_PYTHON ??
+  resolve(
+    process.platform === "win32"
+      ? ".venv/Scripts/python.exe"
+      : ".venv/bin/python",
+  );
+// Agents working in separate checkouts shift the port so they never share a server.
+const port = 8768 + Number(process.env.CHESSLEAF_PORT_OFFSET ?? 0);
 export default defineConfig({
   testDir: "./tests",
   testMatch: "live-linking.test.ts",
   timeout: 180_000,
   workers: 1,
   use: {
-    baseURL: "http://127.0.0.1:8768",
+    baseURL: `http://127.0.0.1:${port}`,
     channel: "chrome",
   },
   projects: [
@@ -23,8 +27,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `"${python}" -m uvicorn server.app:app --host 127.0.0.1 --port 8768`,
-    url: "http://127.0.0.1:8768/api/health",
+    command: `"${python}" -m uvicorn server.app:app --host 127.0.0.1 --port ${port}`,
+    url: `http://127.0.0.1:${port}/api/health`,
     reuseExistingServer: false,
     timeout: 60_000,
     env: {
