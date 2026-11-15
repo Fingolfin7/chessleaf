@@ -56,6 +56,10 @@ async function mockAPI(
     hasCodexLogin?: boolean;
   } = {},
   savedAnalysis: Record<string, unknown> = {},
+  readings: {
+    interpret?: (body: any) => unknown;
+    revise?: (body: any, board: Record<string, any>) => unknown;
+  } = {},
 ) {
   const links: any[] = [],
     calls: {
@@ -77,7 +81,7 @@ async function mockAPI(
     fen,
     originalUrl: svg("Original diagram"),
     backgroundUrl: svg("Empty board"),
-    sprites: { wK: svg("K"), bK: svg("k"), wP: svg("P") },
+    sprites: { wK: svg("K"), bK: svg("k"), wP: svg("P"), bP: svg("p") },
     orientation: "white",
     rows: ["1111k111", ...Array(5).fill("11111111"), "1111P111", "1111K111"],
     uncertain: ["e2"],
@@ -143,6 +147,10 @@ async function mockAPI(
       };
       return send(settings);
     }
+    if (path.endsWith("/lines/revise") && readings.revise)
+      return send(readings.revise(body, board));
+    if (path.endsWith("/lines/interpret") && readings.interpret)
+      return send(readings.interpret(body));
     if (path.endsWith("/lines/interpret"))
       return send({
         ...tree(),
@@ -811,4 +819,319 @@ test("a provider chosen while saved settings are still loading is kept", async (
   await expect(
     page.getByLabel("Read passages with", { exact: true }),
   ).toHaveValue("codex");
+});
+
+/** The mocked reading, with each move placed where the transcript prints it. */
+function placedTree(extra: Record<string, unknown> = {}) {
+  const value: any = tree();
+  value.transcript = "1. e4 (1. e3) Ke7 2. Kx9";
+  value.moves[0].offset = 3;
+  value.moves[0].printCheck = "agrees";
+  value.moves[0].variations[0].moves[0].offset = 10;
+  value.moves[0].variations[0].moves[0].printCheck = "agrees";
+  value.moves[1].offset = 14;
+  value.moves[1].printCheck = "check";
+  value.errors = [
+    {
+      code: "illegal_move",
+      message: "This move is not legal from its proposed parent position.",
+      token: "Kx9",
+      quote: "Kx9",
+      offset: 21,
+    },
+  ];
+  value.crossCheck = { source: "book", checked: 3, agrees: 2 };
+  value.branches = [];
+  return { ...value, ...extra };
+}
+async function readTwoAreas(page: Page) {
+  await openPassage(page);
+  await crop(page, [70, 400, 290, 50]);
+  await crop(page, [430, 400, 290, 50]);
+  await page
+    .getByRole("button", { name: "Review passage", exact: true })
+    .click();
+}
+
+test("the reading is shown beside the print and follows the board", async ({
+  page,
+}) => {
+  await mockAPI(page, {}, {}, { interpret: () => placedTree() });
+  await readTwoAreas(page);
+  const reading = page.locator(".transcript-review");
+  await expect(reading).toBeVisible();
+  await expect(
+    reading.locator(".transcript-text .transcript-move"),
+  ).toHaveCount(3);
+  await expect(
+    reading.locator(".transcript-text .transcript-failed"),
+  ).toHaveText(["Kx9"]);
+  await expect(
+    reading.getByRole("button", {
+      name: "Ke7, check against the print",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(reading).toContainText("The book’s own text has 2 of 3 moves.");
+  // The print is beside the reading on a desktop and above it on a phone.
+  const print = await page.locator(".passage-compare .crop-list").boundingBox(),
+    text = await reading.boundingBox();
+  if (test.info().project.name === "desktop") {
+    expect(text!.x).toBeGreaterThan(print!.x + print!.width - 1);
+  } else {
+    expect(text!.y).toBeGreaterThan(print!.y + print!.height - 1);
+  }
+  // Selecting a move in the reading plays it on the board.
+  await reading.getByRole("button", { name: "e3", exact: true }).click();
+  await expect(
+    page.getByRole("gridcell", { name: "e3 white pawn", exact: true }),
+  ).toBeAttached();
+  await expect(
+    reading.getByRole("button", { name: "e3", exact: true }),
+  ).toHaveAttribute("aria-current", "step");
+  // Stepping through the line marks the move in the reading.
+  await page
+    .getByRole("group", { name: "Linked move navigation", exact: true })
+    .getByRole("button", { name: "Ke7", exact: true })
+    .click();
+  await expect(
+    reading.getByRole("button", {
+      name: "Ke7, check against the print",
+      exact: true,
+    }),
+  ).toHaveAttribute("aria-current", "step");
+  await expect(
+    reading.getByRole("button", { name: "e3", exact: true }),
+  ).not.toHaveAttribute("aria-current", "step");
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: `tmp/review-${test.info().project.name}.png`,
+    fullPage: true,
+  });
+  // Editing the text still invalidates the reading.
+  await page.getByLabel("Passage text").fill("1. e4 Ke7");
+  await expect(reading).toHaveCount(0);
+});
+
+test("a suggested variation start is confirmed or moved by choosing a start", async ({
+  page,
+}) => {
+  const branch = (status: string, current: string | null) => ({
+    id: "m:v1",
+    status,
+    message:
+      status === "suggested"
+        ? "The model attached this variation where it cannot be played."
+        : "You chose where this variation starts.",
+    label: "1. e3",
+    offset: 7,
+    starts: [
+      {
+        key: "root",
+        label: "from the diagram",
+        agrees: true,
+        current: current === "root",
+      },
+      {
+        key: "m:a",
+        label: "after 1 e4",
+        agrees: false,
+        current: current === "m:a",
+      },
+    ],
+  });
+  const suggested = () => {
+    const value = placedTree({ branches: [branch("suggested", "root")] });
+    value.moves[0].variations[0].moves[0].placement = "suggested";
+    return value;
+  };
+  const mock = await mockAPI(
+    page,
+    {},
+    {},
+    {
+      interpret: suggested,
+      revise: (body) =>
+        placedTree({
+          draftId: `revised-${body.start}`,
+          branches: [
+            body.start === "none"
+              ? { ...branch("omitted", null), message: "Left out." }
+              : branch("chosen", body.start),
+          ],
+        }),
+    },
+  );
+  await readTwoAreas(page);
+  const starts = page.getByRole("region", { name: "Variation starts" });
+  await expect(starts).toContainText("Suggested start");
+  await expect(
+    page
+      .locator(".transcript-review")
+      .getByRole("button", { name: "e3, suggested variation start" }),
+  ).toBeVisible();
+  const save = page.getByRole("button", {
+    name: "Save passage link",
+    exact: true,
+  });
+  await expect(save).toBeDisabled();
+  await starts
+    .getByRole("button", { name: "Keep this start", exact: true })
+    .click();
+  await expect(starts).toContainText("Start you chose");
+  await expect(save).toBeEnabled();
+  // Move it by hand, then leave it out.
+  const select = starts.getByLabel("Start of variation 1. e3", { exact: true });
+  await select.selectOption("m:a");
+  await expect(select).toHaveValue("m:a");
+  await select.selectOption("none");
+  await expect(starts).toContainText("Left out");
+  const revisions = mock.calls.filter((call) =>
+    call.path.endsWith("/lines/revise"),
+  );
+  // The client names only the draft, the variation and an offered start.
+  expect(revisions.map((call) => call.body)).toEqual([
+    { draftId: "verified-draft", branch: "m:v1", start: "root" },
+    { draftId: "revised-root", branch: "m:v1", start: "m:a" },
+    { draftId: "revised-m:a", branch: "m:v1", start: "none" },
+  ]);
+  await save.click();
+  await expect(
+    page.getByRole("button", { name: "Passage link saved", exact: true }),
+  ).toBeDisabled();
+  expect(
+    mock.calls.find(
+      (call) => call.path.endsWith("/lines") && call.method === "POST",
+    )?.body,
+  ).toEqual({ draftId: "revised-none" });
+});
+
+test("a suggested diagram correction is saved only after confirming, then the passage is checked again", async ({
+  page,
+}) => {
+  // The reading says a black pawn stands on a7, which recognition missed.
+  const rows = [
+    "1111k111",
+    "p1111111",
+    ...Array(4).fill("11111111"),
+    "1111P111",
+    "1111K111",
+  ];
+  const mock = await mockAPI(
+    page,
+    {},
+    {},
+    {
+      interpret: () => ({
+        startFen: fen,
+        moves: [],
+        errors: [
+          {
+            code: "illegal",
+            message: "No legal move matches this position.",
+            token: "a5",
+            offset: 0,
+          },
+        ],
+        transcript: "a5 e4",
+        source: "local",
+        draftId: "first-draft",
+        branches: [],
+        repair: {
+          status: "suggest",
+          verified: 0,
+          total: 2,
+          options: [
+            {
+              kind: "square",
+              moves: 2,
+              message:
+                "This passage plays if there is a black pawn on a7; it was read as empty.",
+              square: "a7",
+              rows,
+              orientation: "white",
+              turn: "b",
+            },
+          ],
+        },
+      }),
+      revise: (body, board) => {
+        const game = new Chess(board.fen);
+        game.move("a5");
+        return {
+          startFen: board.fen,
+          moves: [
+            {
+              token: "a5",
+              san: "a5",
+              uci: "a7a5",
+              fen: game.fen(),
+              offset: 0,
+              variations: [],
+            },
+          ],
+          errors: [],
+          transcript: "a5 e4",
+          source: "local",
+          draftId: "rechecked-draft",
+          branches: [],
+          warnings: ["Checked again from the corrected position."],
+        };
+      },
+    },
+  );
+  await openPassage(page);
+  await page
+    .getByRole("button", { name: "Review passage", exact: true })
+    .click();
+  await page.getByLabel("Passage text").fill("a5 e4");
+  await page.getByRole("button", { name: "Read passage", exact: true }).click();
+  const repair = page.getByRole("region", { name: "Diagram correction" });
+  await expect(repair).toContainText("black pawn on a7");
+  // The editor opens with the suggestion filled in; closing it saves nothing.
+  await repair
+    .getByRole("button", { name: "Check in the editor", exact: true })
+    .click();
+  const editor = page.getByRole("dialog", { name: "Correct diagram 1" });
+  await expect(
+    editor.getByRole("gridcell", { name: "a7 black pawn", exact: true }),
+  ).toHaveClass(/is-changed/);
+  await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+  await repair
+    .getByRole("button", { name: "Correct the diagram", exact: true })
+    .click();
+  await repair.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(mock.calls.some((call) => call.method === "PUT")).toBe(false);
+  await repair
+    .getByRole("button", { name: "Correct the diagram", exact: true })
+    .click();
+  await expect(repair).toContainText("Save this correction to diagram 1?");
+  await repair
+    .getByRole("button", { name: "Save correction", exact: true })
+    .click();
+  await expect(page.locator(".passage-panel .move-list button")).toHaveText([
+    "a5",
+  ]);
+  await expect(repair).toHaveCount(0);
+  const put = mock.calls.find((call) => call.method === "PUT")!;
+  expect(put.path).toContain("/diagrams/diagram-1");
+  expect(put.body).toEqual({ rows, orientation: "white", turn: "b" });
+  expect(
+    mock.calls.filter((call) => call.path.endsWith("/lines/revise"))[0].body,
+  ).toEqual({ draftId: "first-draft" });
+  // No second reading was requested, from a model or otherwise.
+  expect(
+    mock.calls.filter((call) => call.path.endsWith("/lines/interpret")),
+  ).toHaveLength(1);
+  await page
+    .locator(".passage-panel .move-list")
+    .getByRole("button", { name: "a5", exact: true })
+    .click();
+  await expect(
+    page.getByRole("gridcell", { name: "a5 black pawn", exact: true }),
+  ).toBeAttached();
 });
