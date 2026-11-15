@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from PIL import Image
 
+from . import glyphs
 from .diagrams import apply_corrections, create_diagram_router
 from .diagram_ids import identify_diagrams
 from .recognition import detect_boards, page_scale, recover_art
@@ -37,6 +38,9 @@ _locks:dict[str,threading.Lock]={}
 _guard=threading.Lock()
 _scans:dict[str,threading.Thread]={}
 PIECES=[colour+piece for colour in "wb" for piece in "KQRBNP"]
+# Diagrams sampled before deciding how a book prints White and Black.
+GLYPH_BOARDS=40
+_glyphs:dict[str,tuple[int,dict]]={}
 log=logging.getLogger(__name__)
 
 
@@ -155,11 +159,27 @@ def remember_artwork(directory:Path,recovered:list[dict]):
     if recovered: update_json(directory/"sprites.json",{"pieces":{},"scanned":False},merge)
 
 
+def book_glyphs(directory:Path)->tuple[int,dict]:
+    """What the book has taught about its own printing, and which lesson this is.
+
+    Generation 0 means nothing has been learned, or that the tile model
+    already reads this book's pieces as well as its glyphs would.
+    """
+    generation=read_json(directory/"glyphs.json",{}).get("generation",0)
+    if not generation: return 0,{}
+    with _guard: held=_glyphs.get(directory.name)
+    if held is None or held[0]!=generation:
+        held=(generation,glyphs.load(directory/"glyphs.npz"))
+        with _guard: _glyphs[directory.name]=held
+    return held if held[1] else (0,{})
+
+
 def scan_artwork(book_id:str,limit:int=80):
-    """Read pages in the background until every piece has book artwork.
+    """Read pages in the background to learn how this book prints its pieces.
 
     A diagram rarely shows all twelve pieces. Sampling the book once means a
-    promotion or an edited square can always use the printing of that book.
+    promotion or an edited square can always use the printing of that book,
+    and that a font the tile model misreads is recognised from its own glyphs.
     """
     directory=DATA/book_id
     if os.environ.get("CHESSLEAF_ART_SCAN")=="0": return
@@ -167,20 +187,37 @@ def scan_artwork(book_id:str,limit:int=80):
         running=_scans.get(book_id)
         if running and running.is_alive(): return
         pool=book_artwork(directory)
-        if pool.get("scanned") or all(key in pool.get("pieces",{}) for key in PIECES): return
+        learned=(directory/"glyphs.json").exists()
+        if learned and (pool.get("scanned") or all(key in pool.get("pieces",{}) for key in PIECES)): return
+        def complete(): return all(key in book_artwork(directory).get("pieces",{}) for key in PIECES)
         def work():
             try:
                 count=read_json(directory/"book.json",{}).get("pageCount",0)
-                seen=set()
-                for step in range(min(limit,count)):
-                    # Spread samples across the whole book rather than its front matter.
-                    index=int(((step+1)*0.6180339887)%1*count)
-                    if index in seen: continue
-                    seen.add(index)
-                    try: process_page(book_id,index)
+                # Spread samples across the whole book rather than its front matter.
+                order=list(dict.fromkeys(int(((step+1)*0.6180339887)%1*count) for step in range(min(limit,count))))
+                sampled=[]
+                samples=None if learned else []
+                for index in order:
+                    sampled.append(index)
+                    try: process_page(book_id,index,samples)
                     except HTTPException: continue
-                    if all(key in book_artwork(directory).get("pieces",{}) for key in PIECES): break
+                    if complete() and (samples is None or len(samples)>=GLYPH_BOARDS): break
                     time.sleep(.05)
+                if samples is not None:
+                    model=glyphs.learn(samples) if len(samples)>=6 else {}
+                    generation=0
+                    if model:
+                        generation=read_json(directory/"glyphs.json",{}).get("generation",0)+1
+                        glyphs.save(directory/"glyphs.npz",model)
+                    write_json(directory/"glyphs.json",{"generation":generation,"boards":len(samples),
+                        "changed":sum(group["changed"] for group in model.values())})
+                    if model:
+                        # Cutouts gathered so far may be filed under the wrong side.
+                        write_json(directory/"sprites.json",{"pieces":{},"scanned":False})
+                        for index in sampled:
+                            try: process_page(book_id,index)
+                            except HTTPException: continue
+                            if complete(): break
                 update_json(directory/"sprites.json",{"pieces":{}},lambda pool:{**pool,"scanned":True})
             except Exception:
                 log.exception("Artwork scan failed for %s",book_id)
@@ -195,10 +232,16 @@ def artwork_status(book_id:str):
     pool=book_artwork(directory)
     found=[key for key in PIECES if key in pool.get("pieces",{})]
     running=_scans.get(book_id)
-    return {"pieces":found,"missing":[key for key in PIECES if key not in found],"scanning":bool(running and running.is_alive())}
+    return {"pieces":found,"missing":[key for key in PIECES if key not in found],"scanning":bool(running and running.is_alive()),
+            "glyphs":book_glyphs(directory)[0]}
 
 
-def process_page(book_id:str,index:int):
+def process_page(book_id:str,index:int,samples:list|None=None):
+    """Recognise one page, or return what was recognised before.
+
+    Given ``samples``, the page is always read afresh and each clearly read
+    diagram's squares and tile-model reading are added to that list.
+    """
     directory=book_directory(book_id)
     record=json.loads((directory/"book.json").read_text(encoding="utf-8"))
     if not 0<=index<record["pageCount"]: raise HTTPException(404,"Page not found")
@@ -207,7 +250,12 @@ def process_page(book_id:str,index:int):
     cached=directory/f"page-{index}-v4.json"
     with _guard: lock=_locks.setdefault(f"{book_id}:{index}",threading.Lock())
     with lock:
-        if cached.exists(): return json.loads(cached.read_text(encoding="utf-8"))
+        generation,model=book_glyphs(directory)
+        if cached.exists() and samples is None:
+            page=json.loads(cached.read_text(encoding="utf-8"))
+            # A page read before the book's glyphs were learned is read again.
+            if page.get("glyphs",0)==generation: return page
+        detected=unread=None; diagnostics={}
         try:
             with pymupdf.open(record["source"]) as document:
                 if document.is_reflowable: document.layout(width=672,height=1032,fontsize=13)
@@ -219,20 +267,36 @@ def process_page(book_id:str,index:int):
                 pix.save(assets/image_name)
                 text=page.get_text()
                 layer=read_layer(page,scale)
+                def detail(rect):
+                    """The diagram alone, at up to four times the page render."""
+                    x,y,w,h=rect
+                    zoom=min(4,glyphs.TILE*12/max(w,h))
+                    if zoom<=1.2: return None
+                    left,top=page.rect.x0,page.rect.y0
+                    clip=pymupdf.Rect(left+x/scale,top+y/scale,left+(x+w)/scale,top+(y+h)/scale)
+                    sharp=page.get_pixmap(matrix=pymupdf.Matrix(scale*zoom,scale*zoom),clip=clip,colorspace=pymupdf.csGRAY,alpha=False)
+                    return np.frombuffer(sharp.samples,np.uint8).reshape(sharp.height,sharp.width)
+                try:
+                    detected=detect_boards(rgb,diagnostics,model,detail)
+                    unread=diagnostics.get("unread",[])
+                except Exception:
+                    # A missing model must never prevent opening/reading the book.
+                    log.exception("Diagram recognition failed on page %s",index)
         except Exception as exc: raise HTTPException(400,"This page could not be rendered. Try another page or book.") from exc
         prefix=f"/api/books/{book_id}/assets/"
         boards=[]; warnings=[]
         try:
-            diagnostics={}
-            detected=detect_boards(rgb,diagnostics)
-            unread=diagnostics.get("unread",[])
+            if detected is None: raise RuntimeError("Recognition failed")
+            for board in [*detected,*unread]:
+                tiles,read=board.pop("tiles"),board.pop("read")
+                if samples is not None and board["meanConfidence"]>=.75: samples.append((tiles,read))
             identify_diagrams(directory,index,[*detected,*unread],pix.width,pix.height)
             missed=diagnostics.get("candidateCount",0)-len(detected)-len(unread)
             if missed>0:
                 warnings.append(f"{missed} possible diagram{'s' if missed!=1 else ''} could not be read confidently and {'are' if missed!=1 else 'is'} not playable yet.")
             confident=[]
             for board in detected:
-                art=recover_art(rgb,board,assets,f"{board['id']}-v4")
+                art=recover_art(rgb,board,assets,f"{board['id']}-v4"+(f"g{generation}" if generation else ""))
                 board["rows"]=["".join(row) for row in board.pop("labels")]
                 if not board["needsReview"]: confident.append(art)
                 board.update({"originalUrl":prefix+art["originalUrl"],"backgroundUrl":prefix+art["backgroundUrl"],"sprites":{key:prefix+filename for key,filename in art["sprites"].items()}})
@@ -258,11 +322,14 @@ def process_page(book_id:str,index:int):
         except Exception as exc:
             # A missing model must never prevent opening/reading the book.
             warnings.append("Diagrams could not be read on this page. You can still read the page.")
-            log.exception("Diagram recognition failed on page %s",index)
+            if detected is not None: log.exception("Diagram recognition failed on page %s",index)
         # Word positions are kept apart from the page record sent to the reader.
         write_json(directory/f"page-{index}-text.json",layer)
-        result={"index":index,"width":pix.width,"height":pix.height,"imageUrl":prefix+image_name,"boards":boards,"warnings":warnings,"text":text,"hasText":bool(text.strip()),"textLayer":layer["kind"]}
+        result={"index":index,"width":pix.width,"height":pix.height,"imageUrl":prefix+image_name,"boards":boards,"warnings":warnings,"text":text,"hasText":bool(text.strip()),"textLayer":layer["kind"],"glyphs":generation}
         write_json(cached,result)
+        if generation:
+            # Cutouts from the reading this one replaces are no longer referenced.
+            for stale in assets.glob(f"p{index}-b*-v4-*.png"): stale.unlink(missing_ok=True)
         return result
 
 

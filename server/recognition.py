@@ -14,6 +14,8 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
+from . import glyphs as book_glyphs
+
 ROOT = Path(__file__).resolve().parents[1]
 LABELS = "1KQRBNPkqrbnp"
 
@@ -267,7 +269,9 @@ def classify(crop: np.ndarray):
     indexes = probs.argmax(axis=1)
     confidences = probs.max(axis=1)
     image_labels = np.array([LABELS[i] for i in indexes]).reshape(8,8)[::-1].copy()
-    return image_labels, confidences
+    # How sure the model is of the piece itself, whichever side it belongs to.
+    kinds = np.where(indexes == 0, confidences, (probs[:,1:7] + probs[:,7:13]).max(axis=1))
+    return image_labels, confidences, np.minimum(kinds, 1)
 
 
 def labels_to_fen(labels: np.ndarray, turn="w") -> str:
@@ -295,10 +299,10 @@ def _read_position(gray: np.ndarray, rect, alternates):
         for inset in insets:
             a,b,c,d=(x+inset,y+inset,w-inset*2,h-inset*2)
             if a<0 or b<0 or a+c>page_w or b+d>page_h or c<32 or d<32: continue
-            labels, confidences=classify(gray[b:b+d,a:a+c])
+            labels, confidences, kinds=classify(gray[b:b+d,a:a+c])
             kings = np.count_nonzero(labels == "K") == 1 and np.count_nonzero(labels == "k") == 1
             score=float(confidences.mean()) + (.15 if kings else 0)
-            reads.append((score,(a,b,c,d),labels,confidences,kings))
+            reads.append((score,(a,b,c,d),labels,confidences,kinds))
     return max(reads,key=lambda r:r[0]) if reads else None
 
 
@@ -329,7 +333,15 @@ def position_fen(labels: np.ndarray, orientation: str="white", turn: str="w") ->
     return labels_to_fen(labels[::-1,::-1] if orientation=="black" else labels,turn)
 
 
-def detect_boards(rgb: np.ndarray, diagnostics: dict | None = None):
+def detect_boards(rgb: np.ndarray, diagnostics: dict | None = None, glyphs: dict | None = None, detail=None):
+    """Read every diagram on a rendered page.
+
+    ``glyphs`` is what the book has taught about its own printing, if anything
+    yet. ``detail`` returns a sharper grayscale crop of a page rectangle when
+    the source holds more than the page render shows. Each result carries its
+    squares (``tiles``) and the tile model's own reading (``read``) so the
+    caller can learn from them.
+    """
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     result=[]
     candidates=find_boards(gray)
@@ -337,12 +349,18 @@ def detect_boards(rgb: np.ndarray, diagnostics: dict | None = None):
     for box,alternates,correlation in candidates:
         read=_read_position(gray,box,alternates)
         if read is None: continue
-        _,rect,labels,confidences,kings=read
+        _,rect,labels,confidences,kinds=read
+        x,y,w,h=rect
+        sharper=detail(rect) if detail else None
+        tiles=book_glyphs.board_tiles(sharper if sharper is not None else gray[y:y+h,x:x+w])
+        learnable={"tiles":tiles,"read":labels}
+        if glyphs: labels,confidences=book_glyphs.apply(glyphs,tiles,labels,confidences,kinds)
+        kings = np.count_nonzero(labels == "K") == 1 and np.count_nonzero(labels == "k") == 1
         if not kings or confidences.mean() < .75:
             # A clear printed grid that could not be read can still be shown
             # for the reader to correct by hand.
             if diagnostics is not None and correlation>=.8:
-                diagnostics["unread"].append({"rect":list(rect),"labels":labels,"fen":labels_to_fen(labels),"confidence":float(confidences.min()),"meanConfidence":float(confidences.mean()),"orientation":"white","turnSource":"unknown","needsReview":True,"unread":True,"uncertain":uncertain_squares(confidences)})
+                diagnostics["unread"].append({**learnable,"rect":list(rect),"labels":labels,"fen":labels_to_fen(labels),"confidence":float(confidences.min()),"meanConfidence":float(confidences.mean()),"orientation":"white","turnSource":"unknown","needsReview":True,"unread":True,"uncertain":uncertain_squares(confidences)})
             continue
         orientation=facing(labels)
         fen=position_fen(labels,orientation)
@@ -355,7 +373,7 @@ def detect_boards(rgb: np.ndarray, diagnostics: dict | None = None):
             if board.is_check():
                 fen=position_fen(labels,orientation,"b"); turn_source="check"
         valid=chess.Board(fen).is_valid()
-        result.append({"rect":list(rect), "labels":labels, "fen":fen,"confidence":float(confidences.min()),"meanConfidence":float(confidences.mean()),"orientation":orientation,"turnSource":turn_source,"needsReview":bool(confidences.min()<.7 or not valid),"uncertain":uncertain_squares(confidences,orientation)})
+        result.append({**learnable,"rect":list(rect), "labels":labels, "fen":fen,"confidence":float(confidences.min()),"meanConfidence":float(confidences.mean()),"orientation":orientation,"turnSource":turn_source,"needsReview":bool(confidences.min()<.7 or not valid),"uncertain":uncertain_squares(confidences,orientation)})
     return result
 
 

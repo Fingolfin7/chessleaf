@@ -56,6 +56,8 @@ type Page = {
     warnings?: string[];
   })[];
   warnings?: string[];
+  /** Which reading of the book's own piece shapes this page was made with. */
+  glyphs?: number;
 };
 type Move = LineMove;
 type ParsedLine = InterpretedLine & {
@@ -347,36 +349,55 @@ function App() {
     return () => controller.abort();
   }, [book, index]);
   useEffect(() => {
-    if (!book || !page) return;
-    const pieces = (list: Page["boards"]) =>
-      Math.min(12, ...list.map((d) => Object.keys(d.sprites).length));
-    if (!page.boards.length || pieces(page.boards) >= 12) return;
+    if (!book || !page || !page.boards.length) return;
     let stopped = false;
+    // A book opened for the first time is sampled in the background: for its
+    // piece artwork, and to learn which of its piece shapes are White's.
     const timer = setInterval(async () => {
       try {
-        const status = await request<{ missing: string[]; scanning: boolean }>(
-          `/api/books/${book.id}/artwork`,
-        );
-        if (stopped || (status.scanning && status.missing.length)) return;
+        const status = await request<{
+          missing: string[];
+          scanning: boolean;
+          glyphs: number;
+        }>(`/api/books/${book.id}/artwork`);
+        if (stopped || status.scanning) return;
         clearInterval(timer);
+        const pieces = Math.min(
+          12,
+          ...page.boards.map((d) => Object.keys(d.sprites).length),
+        );
+        const reread = status.glyphs !== (page.glyphs ?? 0);
+        if (pieces >= 12 && !reread) return;
         const fresh = await request<Page>(
           `/api/books/${book.id}/pages/${index}`,
         );
         if (stopped) return;
-        // Only artwork is refreshed; positions being explored stay as they are.
+        let corrected = 0;
         setPage((previous) =>
           previous
             ? {
                 ...previous,
-                boards: previous.boards.map((d) => ({
-                  ...d,
-                  sprites:
-                    fresh.boards.find((other) => other.id === d.id)?.sprites ??
-                    d.sprites,
-                })),
+                glyphs: fresh.glyphs,
+                boards: previous.boards.map((d) => {
+                  const other = fresh.boards.find((item) => item.id === d.id);
+                  if (!other) return d;
+                  // A diagram whose pieces were read differently starts over;
+                  // otherwise only artwork changes and exploring continues.
+                  if (reread && other.fen !== d.fen) {
+                    corrected++;
+                    return other;
+                  }
+                  return { ...d, sprites: other.sprites };
+                }),
               }
             : previous,
         );
+        if (corrected)
+          setNotice(
+            corrected === 1
+              ? "A diagram on this page was read again from this book’s own piece shapes."
+              : `${corrected} diagrams on this page were read again from this book’s own piece shapes.`,
+          );
       } catch {
         clearInterval(timer);
       }
