@@ -14,7 +14,7 @@ PASSWORD = "test-only-library-password-32-characters"
 def client(monkeypatch):
     monkeypatch.setenv("CHESSLEAF_HOSTED", "1")
     monkeypatch.setenv("CHESSLEAF_PASSWORD", PASSWORD)
-    hosting._attempts.clear()
+    monkeypatch.setattr(hosting, "_attempts", {})
     app = FastAPI()
     hosting.install_hosting(app)
 

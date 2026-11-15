@@ -9,7 +9,6 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    # A healthy run takes under two minutes.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -32,3 +31,14 @@ jobs:
       - run: npx playwright test --config playwright.pwa.config.ts
         env:
           CHESSLEAF_PYTHON: python
+      - name: Build deployment image
+        run: docker build -t chessleaf-check .
+      - name: Check recognition within free service memory
+        run: |
+          docker run -d --name chessleaf-check --memory=512m -e CHESSLEAF_ART_SCAN=0 -e CHESSLEAF_DATA_DIR=/tmp/chessleaf-check chessleaf-check
+          docker exec -i chessleaf-check python < infra/check_container.py
+      - name: Show container result and clean up
+        if: always()
+        run: |
+          docker logs chessleaf-check 2>/dev/null || true
+          docker rm -f chessleaf-check 2>/dev/null || true

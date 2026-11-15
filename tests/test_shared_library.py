@@ -7,7 +7,7 @@ os.environ.setdefault("CHESSLEAF_DATA_DIR", tempfile.mkdtemp(prefix="chessleaf-t
 import pymupdf
 from fastapi.testclient import TestClient
 
-from server import app as reader, cloud
+from server import app as reader, cloud, hosting
 
 
 def test_phone_reopens_laptop_book_after_original_cache_is_lost(tmp_path, monkeypatch):
@@ -15,6 +15,7 @@ def test_phone_reopens_laptop_book_after_original_cache_is_lost(tmp_path, monkey
     monkeypatch.setenv("CHESSLEAF_PASSWORD", "synthetic-shared-library-password")
     monkeypatch.setenv("CHESSLEAF_ART_SCAN", "0")
     monkeypatch.setattr(reader, "DATA", tmp_path)
+    monkeypatch.setattr(hosting, "_attempts", {})
     objects, records = {}, {}
 
     class Storage:
