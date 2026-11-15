@@ -39,8 +39,11 @@ import { PositionEditor } from "./PositionEditor";
 import { Library, type LibraryBook } from "./Library";
 import { useEngine } from "./useEngine";
 import { EnginePanel, EvaluationBar } from "./EnginePanel";
+import { registerPwa } from "./pwa";
+import { LibraryConnection } from "./PwaControls";
 
 capturePairingFragment();
+registerPwa();
 
 type Book = {
   id: string;
@@ -1246,4 +1249,9 @@ function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <>
+    <App />
+    <LibraryConnection />
+  </>,
+);

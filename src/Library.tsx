@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import "./library.css";
+import { InstallChessleaf } from "./PwaControls";
 
 export type LibraryBook = {
   id: string;
@@ -76,6 +77,7 @@ export function Library({ books, currentId, onOpen, onAdd, onClose }: Props) {
             Add a book from this device
           </button>
         </footer>
+        <InstallChessleaf />
       </div>
     </div>
   );

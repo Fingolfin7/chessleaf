@@ -1,0 +1,19 @@
+.install-chessleaf {
+  color: #637780;
+  font-size: 13px;
+  margin: 16px 0 0;
+}
+.library-offline .reader-app {
+  display: none;
+}
+.library-unreachable {
+  max-width: 520px;
+  padding: max(48px, env(safe-area-inset-top)) 24px;
+}
+.library-unreachable h1 {
+  font-size: 22px;
+  font-weight: 600;
+}
+.library-unreachable p {
+  color: #637780;
+}
