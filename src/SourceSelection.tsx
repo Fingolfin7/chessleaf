@@ -5,12 +5,65 @@ export type LineMove = {
   san: string;
   uci: string;
   fen: string;
-  variations?: { startFen: string; moves: LineMove[] }[];
+  /** Where the move is printed in the transcript, and the text that shows it. */
+  offset?: number;
+  quote?: string;
+  /** A variation start chosen by the reader or suggested by the review. */
+  placement?: "suggested" | "chosen";
+  /** Whether the book's own text confirms the move. */
+  printCheck?: "agrees" | "check";
+  variations?: { startFen: string; moves: LineMove[]; branch?: string }[];
+};
+export type BranchStart = {
+  key: string;
+  label: string;
+  agrees: boolean | null;
+  current: boolean;
+};
+export type Branch = {
+  id: string;
+  status:
+    | "ok"
+    | "suggested"
+    | "choose"
+    | "withheld"
+    | "check"
+    | "chosen"
+    | "omitted";
+  message: string;
+  label: string;
+  offset: number;
+  starts: BranchStart[];
+};
+export type RepairOption = {
+  kind: "square" | "colour" | "turn" | "orientation";
+  moves: number;
+  message: string;
+  square: string | null;
+  rows: string[];
+  orientation: "white" | "black";
+  turn: "w" | "b";
+};
+export type Repair = {
+  status: "suggest" | "tie";
+  verified: number;
+  total: number;
+  options: RepairOption[];
+};
+export type LineError = {
+  code: string;
+  message: string;
+  token?: string;
+  quote?: string;
+  offset: number;
 };
 export type InterpretedLine = {
   startFen: string;
   moves: LineMove[];
   errors: unknown[];
+  branches?: Branch[];
+  repair?: Repair;
+  crossCheck?: { source: "book"; checked: number; agrees: number };
   transcript?: string;
   source?: "local" | "api" | "codex";
   textSource?: "book" | "recognised" | "typed" | "image";

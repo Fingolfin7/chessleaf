@@ -43,6 +43,12 @@ type Props = {
   number: number;
   onSaved: (diagram: Diagram) => void;
   onClose: () => void;
+  /** A correction to start from, e.g. one suggested by a passage review. */
+  suggestion?: {
+    rows: string[];
+    orientation: "white" | "black";
+    turn: "w" | "b";
+  };
 };
 
 /**
@@ -57,15 +63,20 @@ export function PositionEditor({
   number,
   onSaved,
   onClose,
+  suggestion,
 }: Props) {
   const first = useRef(
     diagram.rows?.length === 8
       ? diagram.rows
       : rowsFromFen(diagram.fen, diagram.orientation ?? "white"),
   );
-  const [rows, setRows] = useState(first.current),
-    [orientation, setOrientation] = useState(diagram.orientation ?? "white"),
-    [turn, setTurn] = useState(diagram.fen.split(" ")[1] === "b" ? "b" : "w"),
+  const [rows, setRows] = useState(suggestion?.rows ?? first.current),
+    [orientation, setOrientation] = useState(
+      suggestion?.orientation ?? diagram.orientation ?? "white",
+    ),
+    [turn, setTurn] = useState(
+      suggestion?.turn ?? (diagram.fen.split(" ")[1] === "b" ? "b" : "w"),
+    ),
     [tool, setTool] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -270,11 +281,13 @@ export function PositionEditor({
         )}
         <footer>
           <span>
-            {changed
-              ? "Squares you changed are outlined."
-              : diagram.uncertain?.length
-                ? "Squares outlined in amber were hard to read."
-                : "Compare each marker with the print beneath it."}
+            {suggestion
+              ? "The suggested correction is filled in. Compare it with the print before saving."
+              : changed
+                ? "Squares you changed are outlined."
+                : diagram.uncertain?.length
+                  ? "Squares outlined in amber were hard to read."
+                  : "Compare each marker with the print beneath it."}
           </span>
           <button type="button" onClick={onClose} disabled={busy}>
             Cancel
