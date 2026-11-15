@@ -116,6 +116,18 @@ def test_windows_dpapi_credential_roundtrip(tmp_path):
     assert ai._load_state(tmp_path)["apiKey"] == "sk-dpapi-private"
 
 
+def test_hosted_credentials_restore_across_operating_systems(tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+    monkeypatch.setenv("CHESSLEAF_HOSTED", "1")
+    monkeypatch.setenv("CHESSLEAF_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(ai, "_WINDOWS", True)
+    save_connection(tmp_path, apiKey="sk-hosted-synthetic-secret")
+    assert (tmp_path / "ai/credentials.enc").read_bytes().startswith(b"FERNET\0")
+    assert not (tmp_path / "ai/key").exists()
+    monkeypatch.setattr(ai, "_WINDOWS", False)
+    assert ai._load_state(tmp_path)["apiKey"] == "sk-hosted-synthetic-secret"
+
+
 def test_device_login_pending_exchange_and_independent_disconnect(tmp_path, monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(ai.time, "time", lambda: now[0])

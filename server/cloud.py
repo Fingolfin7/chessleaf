@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import threading
 
@@ -45,7 +45,8 @@ class CloudStore:
                 raw=bytes(content)
                 if key.endswith("/book.json"):
                     record=json.loads(raw)
-                    name=Path(record["source"]).name
+                    # A disposable cache may be replaced on another OS.
+                    name=PureWindowsPath(record["source"]).name
                     if not re.fullmatch(r"[a-f0-9]{32}\.(?:pdf|epub|mobi)",name):
                         raise RuntimeError("Hosted book has an invalid source location.")
                     record["source"]=str(self.root/"uploads"/name)

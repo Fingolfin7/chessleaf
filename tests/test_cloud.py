@@ -1,9 +1,29 @@
 """Persistence boundaries: durable records versus disposable recognition cache."""
+import json
 from pathlib import Path
 
 import pytest
 
 from server import cloud, store
+
+
+def test_restores_windows_book_paths_into_a_new_cache(tmp_path):
+    backend = object.__new__(cloud.CloudStore)
+    backend.root = tmp_path
+    key = "a" * 20 + "/book.json"
+    filename = "b" * 32 + ".pdf"
+    raw = json.dumps({"source": "C:\\ephemeral\\uploads\\" + filename}).encode()
+
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+        def execute(self, query):
+            return [(key, raw)] if query.startswith("SELECT") else []
+
+    backend.connection = Connection
+    backend.initialize()
+    restored = json.loads((tmp_path / key).read_bytes())
+    assert restored["source"] == str(tmp_path / "uploads" / filename)
 
 
 def test_only_authoritative_records_are_saved(tmp_path):

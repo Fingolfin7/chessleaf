@@ -150,7 +150,7 @@ def _save_state(data_dir: Path, state: dict[str, Any]) -> None:
     directory = _private_directory(data_dir)
     raw = json.dumps(state, separators=(",", ":")).encode()
     try:
-        ciphertext = b"DPAPI\0" + _dpapi(raw) if _WINDOWS else b"FERNET\0" + _fernet(directory).encrypt(raw)
+        ciphertext = b"DPAPI\0" + _dpapi(raw) if _WINDOWS and not hosted() else b"FERNET\0" + _fernet(directory).encrypt(raw)
         _write_private(directory / "credentials.enc", ciphertext)
     except AIProviderError:
         raise
