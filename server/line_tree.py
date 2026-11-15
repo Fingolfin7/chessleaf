@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 import re
+from typing import Callable
 import chess
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -35,22 +36,66 @@ class Proposal(BaseModel):
     unresolved: list[Unresolved] = Field(max_length=100)
 
 
+def read_proposal(raw: dict) -> Proposal:
+    try:
+        return Proposal.model_validate(raw)
+    except ValidationError as exc:
+        raise ValueError("The model did not return a usable move-tree structure.") from exc
+
+
+def step_move(board: chess.Board, move_text: str, quote: str) -> chess.Move | str:
+    """The move a node makes from ``board``, or the error code withholding it."""
+    try:
+        if re.fullmatch(r"[a-h][1-8][a-h][1-8][qrbn]?", move_text):
+            move = chess.Move.from_uci(move_text)
+        else:
+            reading = parse_line(move_text, board.fen())
+            if reading["errors"] or len(reading["moves"]) != 1:
+                raise ValueError("Unresolved move token")
+            move = chess.Move.from_uci(reading["moves"][0]["uci"])
+        if move not in board.legal_moves:
+            raise ValueError("Illegal move")
+    except ValueError:
+        return "illegal_move"
+    # A legal continuation is not evidence that the author printed it.
+    # Require the quote to read as this exact move from this parent.
+    quoted = parse_line(quote.strip(), board.fen())
+    quoted_moves = quoted["moves"]
+    if quoted["errors"] or len(quoted_moves) != 1 or quoted_moves[0]["uci"] != move.uci():
+        return "unsupported_move"
+    return move
+
+
+_STEP_MESSAGES = {
+    "illegal_move": "This move is not legal from its proposed parent position.",
+    "unsupported_move": "The quoted fragment does not establish this exact move. Select the printed move token without surrounding prose.",
+}
+
+
 def validate_model_tree(raw: dict, fen: str) -> dict:
     initial = chess.Board(fen)
     if not initial.is_valid():
         raise ValueError("Check the printed position and whose turn it is before interpreting a passage.")
-    try:
-        proposal = Proposal.model_validate(raw)
-    except ValidationError as exc:
-        raise ValueError("The model did not return a usable move-tree structure.") from exc
+    proposal = read_proposal(raw)
+    return build_tree(proposal, proposal.nodes, initial)["tree"]
+
+
+def build_tree(proposal: Proposal, given: list[ProposedMove], initial: chess.Board) -> dict:
+    """Replay ``given`` (the proposal's nodes, possibly re-parented) from ``initial``.
+
+    Returns the reader-facing ``tree`` and the working state behind it, so a
+    review can see which positions were verified and which nodes failed.
+    """
     errors = []
     nodes = {}
     duplicates = set()
-    for node in proposal.nodes:
+    for node in given:
         if node.id in nodes:
             duplicates.add(node.id)
         nodes[node.id] = node
+    failures = {}
     def error(node, code, message):
+        failures.setdefault(node.id, code)
         errors.append({"code": code, "message": message, "token": node.move,
                        "quote": node.quote, "nodeId": node.id,
                        "offset": max(0, proposal.transcript.find(node.quote))})
@@ -88,29 +133,12 @@ def validate_model_tree(raw: dict, fen: str) -> dict:
             error(node, "unresolved_parent", "The preceding position could not be verified.")
             states[node_id] = None
             return None
-        try:
-            if re.fullmatch(r"[a-h][1-8][a-h][1-8][qrbn]?", node.move):
-                move = chess.Move.from_uci(node.move)
-            else:
-                reading = parse_line(node.move, board.fen())
-                if reading["errors"] or len(reading["moves"]) != 1:
-                    raise ValueError("Unresolved move token")
-                move = chess.Move.from_uci(reading["moves"][0]["uci"])
-            if move not in board.legal_moves:
-                raise ValueError("Illegal move")
-            san = board.san(move)
-        except ValueError:
-            error(node, "illegal_move", "This move is not legal from its proposed parent position.")
+        move = step_move(board, node.move, node.quote)
+        if isinstance(move, str):
+            error(node, move, _STEP_MESSAGES[move])
             states[node_id] = None
             return None
-        # A legal continuation is not evidence that the author printed it.
-        # Require the quote to read as this exact move from this parent.
-        quoted = parse_line(node.quote.strip(), board.fen())
-        quoted_moves = quoted["moves"]
-        if quoted["errors"] or len(quoted_moves) != 1 or quoted_moves[0]["uci"] != move.uci():
-            error(node, "unsupported_move", "The quoted fragment does not establish this exact move. Select the printed move token without surrounding prose.")
-            states[node_id] = None
-            return None
+        san = board.san(move)
         occurrences = [m.span() for m in re.finditer(re.escape(node.quote), proposal.transcript)]
         source_span = next((span for span in occurrences if all(span[1] <= old[0] or span[0] >= old[1] for old in used_spans)), None)
         if source_span is None:
@@ -121,13 +149,13 @@ def validate_model_tree(raw: dict, fen: str) -> dict:
         board.push(move)
         states[node_id] = board
         verified[node_id] = {"token": node.move, "quote": node.quote,
-            "offset": source_span[0], "san": san,
+            "offset": source_span[0], "san": san, "nodeId": node.id,
             "uci": move.uci(), "fen": board.fen(), "variations": []}
         return board
     for node_id in nodes:
         resolve(node_id)
     children = defaultdict(list)
-    for node in proposal.nodes:
+    for node in given:
         if node.id in verified and node.id not in children[node.parentId]:
             children[node.parentId].append(node.id)
     for parent, siblings in children.items():
@@ -148,7 +176,7 @@ def validate_model_tree(raw: dict, fen: str) -> dict:
             if siblings and siblings[0] == node_id:
                 parent = nodes[node_id].parentId
                 start = states[parent].fen() if parent else initial.fen()
-                item["variations"] = [{"startFen": start, "moves": line_from(alt)} for alt in siblings[1:]]
+                item["variations"] = [{"startFen": start, "branch": alt, "moves": line_from(alt)} for alt in siblings[1:]]
             path.append(item)
             following = children[node_id]
             node_id = following[0] if following else None
@@ -157,35 +185,86 @@ def validate_model_tree(raw: dict, fen: str) -> dict:
         errors.append({"code": "source_ambiguous", "message": item.reason, "quote": item.quote,
                        "token": "", "offset": max(0, proposal.transcript.find(item.quote))})
     roots = children[None]
-    return {"startFen": initial.fen(), "moves": line_from(roots[0]) if roots else [],
+    tree = {"startFen": initial.fen(), "moves": line_from(roots[0]) if roots else [],
             "errors": errors, "transcript": proposal.transcript}
+    return {"tree": tree, "nodes": nodes, "states": states, "verified": verified,
+            "children": children, "failures": failures}
 
 
-def parse_local_excerpt(text: str, fen: str) -> dict:
+_MOVE_SHAPE = re.compile(r"(?:[KQRBN][a-h1-8]?x?[a-h][1-8](?:=[QRBN])?|[a-h](?:x[a-h])?[1-8](?:=[QRBN])?|O-O(?:-O)?|[PNBRQK](?:/[A-Z]+[1-8])?[-x](?:[A-Z]+[1-8]|[PNBRQK])(?:=[QRBN])?)")
+
+
+def notation_tokens(text: str) -> list[tuple[str, int, int]]:
+    """Move-number, bracket and move-shaped tokens with offsets and bracket depth."""
+    found, depth = [], 0
+    for match in re.finditer(r"\(|\)|\d+(?:\.(?:\.\.)?|…)|\d+(?![^\s()])|\.\.\.|…|[^\s()]+", text):
+        token = match.group()
+        normalized = _normalize(token.rstrip(".;:"))
+        if token == "(":
+            found.append((token, match.start(), depth))
+            depth += 1
+        elif token == ")":
+            depth = max(0, depth - 1)
+            found.append((token, match.start(), depth))
+        elif re.fullmatch(r"\d+(?:\.(?:\.\.)?|…)?|\.\.\.|…", token):
+            found.append((token, match.start(), depth))
+        elif _MOVE_SHAPE.fullmatch(normalized):
+            found.append((normalized, match.start(), depth))
+    return found
+
+
+def _moved(tree: dict, place: Callable[[int], int]) -> dict:
+    """Report a reading of a filtered string at the offsets of the original text."""
+    def line(moves):
+        for move in moves:
+            move["offset"] = place(move["offset"])
+            for variation in move["variations"]:
+                variation["id"] = f"v{place(int(variation['id'][1:]))}"
+                for option in variation.get("starts", []):
+                    option["key"] = f"o{place(int(option['key'][1:]))}"
+                line(variation["moves"])
+    line(tree["moves"])
+    for item in tree["errors"]:
+        item["offset"] = place(item["offset"])
+    for item in tree.get("omitted", []):
+        item["offset"] = place(item["offset"])
+        item["id"] = f"v{item['offset']}"
+        for option in item.get("starts", []):
+            option["key"] = f"o{place(int(option['key'][1:]))}"
+    return tree
+
+
+def parse_local_excerpt(text: str, fen: str, starts: dict[int, int | None] | None = None,
+                        explore: bool = False) -> dict:
     """Keep the strict parser authoritative; skip ordinary prose conservatively.
 
     A move-looking but illegal token is preserved so the parser stops rather
     than silently crossing a missing or misread move. Branches retain PGN's
-    alternate-move convention; prose-based jump points require review.
+    alternate-move convention, corrected only by printed move numbers; prose
+    jump points require review. Offsets always refer to ``text``; ``starts``
+    and ``explore`` are passed to ``parse_line`` in those terms.
     """
-    direct = parse_line(text, fen)
+    direct = parse_line(text, fen, starts, explore)
     if not direct["errors"]:
         return {**direct, "transcript": text}
-    tokens = re.findall(r"\(|\)|\d+(?:\.(?:\.\.)?|…)|[^\s()]+", text)
-    selected = []
-    for token in tokens:
-        normalized = _normalize(token.rstrip(".;:"))
-        if token in ("(", ")") or re.fullmatch(r"\d+(?:\.(?:\.\.)?|…)", token):
-            selected.append(token)
-        elif re.fullmatch(r"(?:[KQRBN][a-h1-8]?x?[a-h][1-8](?:=[QRBN])?|[a-h](?:x[a-h])?[1-8](?:=[QRBN])?|O-O(?:-O)?|[PNBRQK](?:/[A-Z]+[1-8])?[-x](?:[A-Z]+[1-8]|[PNBRQK])(?:=[QRBN])?)", normalized):
-            selected.append(normalized)
+    selected = notation_tokens(text)
     if not selected:
         return {**direct, "transcript": text}
-    result = parse_line(" ".join(selected), fen)
+    joined, original = "", {}
+    for token, offset, _ in selected:
+        if joined:
+            joined += " "
+        original[len(joined)] = offset
+        joined += token
+    original[len(joined)] = len(text)
+    inner = {offset: position for position, offset in original.items()}
+    inner_starts = {inner[key]: (None if value is None else inner.get(value, -1))
+                    for key, value in (starts or {}).items() if key in inner}
+    result = parse_line(joined, fen, inner_starts, explore)
 
     def count(moves):
         return sum(1 + sum(count(variation["moves"]) for variation in move["variations"]) for move in moves)
     # Skipping prose is only worth it when it reads further than stopping at it.
     if count(result["moves"]) <= count(direct["moves"]):
         return {**direct, "transcript": text}
-    return {**result, "transcript": text}
+    return {**_moved(result, lambda offset: original.get(offset, offset)), "transcript": text}
