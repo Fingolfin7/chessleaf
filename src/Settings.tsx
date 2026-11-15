@@ -9,7 +9,7 @@ import {
 } from "./ai";
 import "./settings.css";
 import { InstallChessleaf } from "./PwaControls";
-import { isHostedLibrary } from "./hosting";
+import { isHostedLibrary, currentAccount } from "./hosting";
 
 type Login = {
   loginId: string;
@@ -132,12 +132,25 @@ export function Settings({
         <InstallChessleaf />
         {isHostedLibrary() && (
           <section className="settings-section">
+            {currentAccount() && (
+              <p>
+                Signed in as <strong>{currentAccount()!.username}</strong>.{" "}
+                <a href="/api/accounts/profile/">Manage your account</a>
+              </p>
+            )}
             <p>
               Your books, saved analysis and reading place are shared with
               devices signed in to this library. Reopen a book to pick up saved
               changes.
             </p>
-            <form action="/logout" method="post">
+            <form
+              action={
+                currentAccount()
+                  ? `/logout?account=${currentAccount()!.id}`
+                  : "/logout"
+              }
+              method="post"
+            >
               <button type="submit">Sign out of library</button>
             </form>
           </section>

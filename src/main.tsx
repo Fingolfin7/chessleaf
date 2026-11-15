@@ -41,9 +41,13 @@ import { useEngine } from "./useEngine";
 import { EnginePanel, EvaluationBar } from "./EnginePanel";
 import { registerPwa } from "./pwa";
 import { LibraryConnection } from "./PwaControls";
-import { initializeHosting, isHostedLibrary } from "./hosting";
+import {
+  apiFetch,
+  initializeHosting,
+  isHostedLibrary,
+  storageKey,
+} from "./hosting";
 
-capturePairingFragment();
 registerPwa();
 
 type Book = {
@@ -73,7 +77,7 @@ type ParsedLine = InterpretedLine & {
   lead?: { rootFen: string; moves: PathMove[] };
 };
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await apiFetch(url, init);
   if (!res.ok) {
     let detail = "";
     try {
@@ -190,12 +194,14 @@ function App() {
     ...new Set(page?.boards.flatMap((d) => d.warnings ?? []) ?? []),
   ];
   function openBook(next: Book) {
-    localStorage.setItem("chessleaf:lastBook", next.id);
+    localStorage.setItem(storageKey("chessleaf:lastBook"), next.id);
     setBook(next);
-    let saved = Number(localStorage.getItem(`chessleaf:${next.id}`));
+    let saved = Number(
+      localStorage.getItem(storageKey(`chessleaf:${next.id}`)),
+    );
     setIndex(
       !isHostedLibrary() &&
-        localStorage.getItem(`chessleaf:${next.id}`) !== null &&
+        localStorage.getItem(storageKey(`chessleaf:${next.id}`)) !== null &&
         saved >= 0 &&
         saved < next.pageCount
         ? saved
@@ -251,7 +257,7 @@ function App() {
     let next: Page["boards"][number] | null = null;
     setNotice("");
     try {
-      const response = await fetch(`/api/books/${book.id}/diagrams/${id}`, {
+      const response = await apiFetch(`/api/books/${book.id}/diagrams/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ turn }),
@@ -283,7 +289,7 @@ function App() {
     setParsed(null);
   }
   useEffect(() => {
-    const last = localStorage.getItem("chessleaf:lastBook");
+    const last = localStorage.getItem(storageKey("chessleaf:lastBook"));
     (last
       ? request<Book | null>(`/api/books/${last}`).catch(() =>
           request<Book | null>("/api/book"),
@@ -335,7 +341,7 @@ function App() {
           initial[id] = { ...initial[id], ...trees };
         setAnalysis(analysisSaves.merge(book.id, index, initial));
         setPage(p);
-        localStorage.setItem(`chessleaf:${book.id}`, String(index));
+        localStorage.setItem(storageKey(`chessleaf:${book.id}`), String(index));
         if (isHostedLibrary()) {
           void request(`/api/books/${book.id}/progress`, {
             method: "PUT",
@@ -458,7 +464,7 @@ function App() {
     const controller = new AbortController();
     const next = index + 1;
     if (next < book.pageCount)
-      fetch(`/api/books/${book.id}/pages/${next}`, {
+      apiFetch(`/api/books/${book.id}/pages/${next}`, {
         signal: controller.signal,
       }).catch(() => {});
     return () => controller.abort();
@@ -1283,11 +1289,12 @@ function App() {
     </div>
   );
 }
-void initializeHosting().then(() =>
+void initializeHosting().then(() => {
+  capturePairingFragment();
   createRoot(document.getElementById("root")!).render(
     <>
       <App />
       <LibraryConnection />
     </>,
-  ),
-);
+  );
+});

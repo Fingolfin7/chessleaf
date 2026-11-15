@@ -1,4 +1,4 @@
-import { isHostedLibrary } from "./hosting";
+import { apiFetch, currentAccount, isHostedLibrary, storageKey } from "./hosting";
 export type AIProvider = "local" | "api" | "codex";
 export type AISettings = {
   provider: AIProvider;
@@ -20,7 +20,7 @@ export function capturePairingFragment() {
   const fragment = new URLSearchParams(location.hash.slice(1));
   const token = fragment.get("connect");
   if (!token) return;
-  sessionStorage.setItem(sessionKey, token);
+  if (!currentAccount()) sessionStorage.setItem(storageKey(sessionKey), token);
   fragment.delete("connect");
   history.replaceState(
     history.state,
@@ -31,14 +31,14 @@ export function capturePairingFragment() {
   );
 }
 export function storedSession() {
-  return sessionStorage.getItem(sessionKey) ?? "";
+  return sessionStorage.getItem(storageKey(sessionKey)) ?? "";
 }
 export function setSession(token: string) {
-  sessionStorage.setItem(sessionKey, token.trim());
+  sessionStorage.setItem(storageKey(sessionKey), token.trim());
 }
 
 export async function readJSON<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await apiFetch(url, init);
   if (!response.ok) {
     let detail = "";
     try {

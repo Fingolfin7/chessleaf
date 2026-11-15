@@ -28,8 +28,10 @@ from .recognition import detect_boards, page_scale, recover_art
 from .store import read_json, update_json, write_json
 from .static import ReaderStaticFiles
 from .textlayer import read_layer
-from . import cloud
+from . import cloud, accounts
 from .hosting import install_hosting
+from .library_context import current_root
+from contextvars import copy_context
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=Path(os.environ.get("CHESSLEAF_DATA_DIR",str(ROOT/".chessleaf")))
@@ -38,7 +40,7 @@ cloud.configure(DATA)
 MAX_UPLOAD=100*1024*1024
 SUPPORTED={".pdf",".epub",".mobi"}
 app=FastAPI(title="Chessleaf", docs_url="/api/docs")
-install_hosting(app)
+install_hosting(app, lambda: DATA)
 _locks:dict[str,threading.Lock]={}
 _guard=threading.Lock()
 _render_lock=threading.Semaphore(1 if cloud.hosted() else 4)
@@ -47,12 +49,16 @@ PIECES=[colour+piece for colour in "wb" for piece in "KQRBNP"]
 # Diagrams sampled before deciding how a book prints White and Black.
 GLYPH_BOARDS=32
 _glyphs:dict[str,tuple[int,dict]]={}
+
+
+def data_directory() -> Path:
+    return current_root(DATA)
 log=logging.getLogger(__name__)
 
 
 def book_directory(book_id:str)->Path:
     if not re.fullmatch(r"[a-f0-9]{20}",book_id): raise HTTPException(404,"Book not found")
-    directory=DATA/book_id
+    directory=data_directory()/book_id
     if not (directory/"book.json").exists(): raise HTTPException(404,"Book not found")
     return directory
 
@@ -75,7 +81,7 @@ def register(path:Path, original_name:str|None=None, demo=False, uploaded=False)
             metadata={"id":book_id,"title":title,"pageCount":len(document),"format":path.suffix[1:].upper(),"initialPage":max(0,min(int(os.environ.get("CHESSLEAF_DEMO_PAGE","0")),len(document)-1)) if demo else 0}
     except HTTPException: raise
     except Exception as exc: raise HTTPException(400,"Could not read this book. Choose a PDF, EPUB, or unprotected MOBI file.") from exc
-    directory=DATA/book_id
+    directory=data_directory()/book_id
     directory.mkdir(exist_ok=True)
     source=path.resolve()
     previous=read_json(directory/"book.json",{}).get("source")
@@ -96,9 +102,9 @@ def health(): return {"status":"ok","app":"Chessleaf"}
 
 @app.get("/api/book")
 def demo_book():
-    source=os.environ.get("CHESSLEAF_DEMO_BOOK")
+    source=None if accounts.enabled() else os.environ.get("CHESSLEAF_DEMO_BOOK")
     if not source:
-        books=list_books()["books"] if cloud.hosted() else []
+        books=list_books()["books"] if cloud.hosted() or accounts.enabled() else []
         return books[0] if books else None
     path=Path(source)
     if not path.is_file(): raise HTTPException(404,"The configured demo book is unavailable. Open a book to begin.")
@@ -110,7 +116,7 @@ async def upload_book(file:UploadFile=File(...)):
     name=file.filename or "book.pdf"
     suffix=Path(name).suffix.lower()
     if suffix not in SUPPORTED: raise HTTPException(400,"Choose a PDF, EPUB, or MOBI file.")
-    uploads=DATA/"uploads"
+    uploads=data_directory()/"uploads"
     uploads.mkdir(exist_ok=True)
     path=uploads/(uuid.uuid4().hex+suffix)
     total=0
@@ -134,7 +140,7 @@ async def upload_book(file:UploadFile=File(...)):
 def list_books():
     """Books opened before, most recent first, so none needs uploading twice."""
     books=[]
-    for record_path in DATA.glob("*/book.json"):
+    for record_path in data_directory().glob("*/book.json"):
         record=read_json(record_path,None)
         if not isinstance(record,dict) or not re.fullmatch(r"[a-f0-9]{20}",str(record.get("id",""))): continue
         if not cloud.hosted() and not Path(record.get("source","")).is_file(): continue
@@ -194,10 +200,10 @@ def book_glyphs(directory:Path)->tuple[int,dict]:
     """
     generation=read_json(directory/"glyphs.json",{}).get("generation",0)
     if not generation: return 0,{}
-    with _guard: held=_glyphs.get(directory.name)
+    with _guard: held=_glyphs.get(str(directory))
     if held is None or held[0]!=generation:
         held=(generation,glyphs.load(directory/"glyphs.npz"))
-        with _guard: _glyphs[directory.name]=held
+        with _guard: _glyphs[str(directory)]=held
     return held if held[1] else (0,{})
 
 
@@ -208,11 +214,11 @@ def scan_artwork(book_id:str,limit:int=80):
     promotion or an edited square can always use the printing of that book,
     and that a font the tile model misreads is recognised from its own glyphs.
     """
-    directory=DATA/book_id
+    directory=data_directory()/book_id
     limit=min(limit,int(os.environ.get("CHESSLEAF_ART_SCAN_LIMIT","80")))
     if os.environ.get("CHESSLEAF_ART_SCAN")=="0": return
     with _guard:
-        running=_scans.get(book_id)
+        running=_scans.get(str(directory))
         if running and running.is_alive(): return
         pool=book_artwork(directory)
         learned=(directory/"glyphs.json").exists()
@@ -249,8 +255,9 @@ def scan_artwork(book_id:str,limit:int=80):
                 update_json(directory/"sprites.json",{"pieces":{}},lambda pool:{**pool,"scanned":True})
             except Exception:
                 log.exception("Artwork scan failed for %s",book_id)
-        thread=threading.Thread(target=work,name=f"artwork-{book_id}",daemon=True)
-        _scans[book_id]=thread
+        context=copy_context()
+        thread=threading.Thread(target=lambda:context.run(work),name=f"artwork-{book_id}",daemon=True)
+        _scans[str(directory)]=thread
         thread.start()
 
 
@@ -259,7 +266,7 @@ def artwork_status(book_id:str):
     directory=book_directory(book_id)
     pool=book_artwork(directory)
     found=[key for key in PIECES if key in pool.get("pieces",{})]
-    running=_scans.get(book_id)
+    running=_scans.get(str(directory))
     return {"pieces":found,"missing":[key for key in PIECES if key not in found],"scanning":bool(running and running.is_alive()),
             "glyphs":book_glyphs(directory)[0]}
 
@@ -277,7 +284,7 @@ def process_page(book_id:str,index:int,samples:list|None=None):
     assets=directory/"assets"
     assets.mkdir(exist_ok=True)
     cached=directory/f"page-{index}-v4.json"
-    with _guard: lock=_locks.setdefault(f"{book_id}:{index}",threading.Lock())
+    with _guard: lock=_locks.setdefault(f"{directory}:{index}",threading.Lock())
     with lock, _render_lock:
         generation,model=book_glyphs(directory)
         if cached.exists() and samples is None:
@@ -377,7 +384,16 @@ def page_view(book_id:str,index:int):
     page=copy.deepcopy(process_page(book_id,index))
     prefix=f"/api/books/{book_id}/assets/"
     shared={key:prefix+entry["file"] for key,entry in book_artwork(directory).get("pieces",{}).items()}
-    return apply_corrections(directory,prefix,page,shared)
+    result=apply_corrections(directory,prefix,page,shared)
+    if accounts.enabled():
+        suffix="?account="+data_directory().name
+        def scoped(value):
+            if isinstance(value,dict): return {key:scoped(item) for key,item in value.items()}
+            if isinstance(value,list): return [scoped(item) for item in value]
+            if isinstance(value,str) and value.startswith(prefix): return value+suffix
+            return value
+        result=scoped(result)
+    return result
 
 
 def page_text(book_id:str,index:int)->dict:

@@ -66,6 +66,8 @@ self.addEventListener("fetch", (event) => {
     url.origin !== self.location.origin ||
     url.pathname === "/login" ||
     url.pathname === "/logout" ||
+    url.pathname === "/accounts" ||
+    url.pathname.startsWith("/accounts/") ||
     url.pathname === "/api" ||
     url.pathname.startsWith("/api/") ||
     request.method !== "GET"

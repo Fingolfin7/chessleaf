@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Diagram } from "./Board";
 import "./editor.css";
+import { apiFetch } from "./hosting";
 
 const PIECES = ["K", "Q", "R", "B", "N", "P", "k", "q", "r", "b", "n", "p"];
 const NAMES: Record<string, string> = {
@@ -115,7 +116,7 @@ export function PositionEditor({
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/books/${bookId}/diagrams/${diagram.id}`,
         {
           method,

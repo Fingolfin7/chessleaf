@@ -26,6 +26,21 @@ def test_restores_windows_book_paths_into_a_new_cache(tmp_path):
     assert restored["source"] == str(tmp_path / "uploads" / filename)
 
 
+def test_account_records_restore_inside_their_owners_directory(tmp_path):
+    backend = object.__new__(cloud.CloudStore)
+    backend.root = tmp_path
+    book = "a" * 20
+    filename = "b" * 32 + ".pdf"
+    for owner in ("1", "2"):
+        key = f"users/{owner}/{book}/book.json"
+        backend.restore_record(key, json.dumps({"source": "C:\\old\\uploads\\" + filename}).encode())
+        restored = json.loads((tmp_path / key).read_bytes())
+        assert restored["source"] == str(tmp_path / "users" / owner / "uploads" / filename)
+    for value in ("../1", "0", "1/../../2", "not-an-account"):
+        with pytest.raises(ValueError):
+            cloud.user_prefix(value)
+
+
 def test_only_authoritative_records_are_saved(tmp_path):
     backend = object.__new__(cloud.CloudStore)
     backend.root = tmp_path

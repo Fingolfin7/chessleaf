@@ -100,6 +100,8 @@ async function mockAPI(
       session: request.headers()["x-chessleaf-session"],
     });
     const send = (json: unknown) => route.fulfill({ json });
+    if (path === "/api/library/config")
+      return send({ hosted: false, authenticated: false });
     if (path === "/api/book" || path === `/api/books/${bookId}`)
       return send({
         id: bookId,
@@ -759,6 +761,80 @@ test("failed analysis saves persist across reload and can be retried", async ({
       ),
     )
     .toBe(0);
+});
+
+test("queued saves stay with their account and only the legacy owner imports old saves", async ({
+  page,
+}) => {
+  await mockAPI(page);
+  let user = "1",
+    legacyOwner = false;
+  const writes: string[] = [];
+  await page.route("**/api/library/config", (route) =>
+    route.fulfill({
+      json: {
+        hosted: true,
+        authenticated: true,
+        accounts: true,
+        legacyOwner,
+        user: {
+          id: user,
+          username: `reader${user}`,
+          name: `reader${user}`,
+          email: `reader${user}@example.test`,
+        },
+      },
+    }),
+  );
+  await page.route("**/analysis/diagram-1", (route) => {
+    writes.push(route.request().headers()["x-chessleaf-account"]);
+    return route.fulfill({ status: 503, json: { detail: "Offline" } });
+  });
+  await page.goto("/");
+  await page
+    .getByRole("gridcell", { name: "e2 white pawn", exact: true })
+    .click();
+  await page.getByRole("gridcell", { name: "e4 empty", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Retry analysis save" }),
+  ).toBeVisible();
+  const legacy = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((key) =>
+      key.startsWith("chessleaf:account:1:analysis-save:"),
+    )!;
+    const value = localStorage.getItem(key)!;
+    const old = key.replace("chessleaf:account:1:", "chessleaf:");
+    localStorage.setItem(old, value);
+    return { key: old, value };
+  });
+  writes.length = 0;
+  user = "2";
+  await page.reload();
+  await page
+    .getByRole("gridcell", { name: "e2 white pawn", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Retry analysis save" }),
+  ).toHaveCount(0);
+  expect(writes).toEqual([]);
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), legacy.key),
+  ).toBe(legacy.value);
+  user = "1";
+  legacyOwner = true;
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("chessleaf:account:1:analysis-save:"))
+        localStorage.removeItem(key);
+  });
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Retry analysis save" }),
+  ).toBeVisible();
+  await expect.poll(() => writes).toEqual(["1"]);
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), legacy.key),
+  ).toBeNull();
 });
 
 test("a saved passage from an older position must be read again", async ({

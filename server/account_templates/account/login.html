@@ -1,0 +1,10 @@
+{% extends "allauth/layouts/base.html" %}
+{% block head_title %}Sign in{% endblock %}
+{% block content %}<h1>Back to your book.</h1><p>Sign in to your own Chessleaf library.</p>
+{% include "account/providers.html" %}
+<form method="post" action="{% url 'account_login' %}">{% csrf_token %}{{ form.non_field_errors }}
+{% for field in form %}<p>{{ field.label_tag }}{{ field }}{{ field.errors }}</p>{% endfor %}
+{{ redirect_field }}<button type="submit">Sign in</button></form>
+{% if email_ready %}<p class="secondary"><a href="{% url 'account_reset_password' %}">Forgot your password?</a></p>{% endif %}
+<p class="secondary">New here? <a href="{% url 'account_signup' %}">Create an account</a>.</p>
+{% endblock %}

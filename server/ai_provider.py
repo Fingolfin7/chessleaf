@@ -25,6 +25,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 from .cloud import hosted, persist_record
+from .library_context import current_root
 
 CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 ISSUER = "https://auth.openai.com"
@@ -51,7 +52,7 @@ def _error(code: str, message: str, status: int = 502) -> AIProviderError:
 
 
 def _private_directory(data_dir: Path) -> Path:
-    directory = Path(data_dir) / "ai"
+    directory = current_root(Path(data_dir)) / "ai"
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not _WINDOWS:
         directory.chmod(0o700)

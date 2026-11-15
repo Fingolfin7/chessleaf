@@ -246,11 +246,12 @@ def test_artwork_scan_runs_once_and_shares_confirmed_pieces(book, monkeypatch):
     assert len(status["missing"]) == 12 and not status["scanning"]
     monkeypatch.setenv("CHESSLEAF_ART_SCAN", "1")
     reader.scan_artwork(book)
-    reader._scans[book].join(timeout=30)
+    scan_key=str(reader.DATA/book)
+    reader._scans[scan_key].join(timeout=30)
     assert reader.book_artwork(reader.DATA / book)["scanned"]
-    reader._scans.pop(book)
+    reader._scans.pop(scan_key)
     reader.scan_artwork(book)
-    assert book not in reader._scans
+    assert scan_key not in reader._scans
     # A reader-confirmed position teaches the book its pieces.
     client.put(f"/api/books/{book}/diagrams/p0-b0", json={"rows": rows(e1="K", e8="k", a2="P")})
     assert set(client.get(f"/api/books/{book}/artwork").json()["pieces"]) == {"wK", "wP", "bK"}

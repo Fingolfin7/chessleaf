@@ -13,6 +13,7 @@ import type {
 } from "./SourceSelection";
 import { TranscriptReview } from "./TranscriptReview";
 import "./passages.css";
+import { apiFetch } from "./hosting";
 
 type Props = {
   bookId: string;
@@ -255,7 +256,7 @@ export function PassagePanel(props: Props) {
     setBusy("Saving the corrected position…");
     setError("");
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/books/${bookId}/diagrams/${diagramId}`,
         {
           method: "PUT",

@@ -3,7 +3,7 @@
 <p align="center"><strong>Stay in the book. Play on the page.</strong></p>
 <p align="center">An interactive reader for your chess books, with the diagrams’ original pieces and printing.</p>
 
-<p align="center"><a href="https://chessleaf.onrender.com">Open the hosted library ↗</a> · Library password required</p>
+<p align="center"><a href="https://chessleaf.onrender.com">Open Chessleaf ↗</a> · Create an account for your own library</p>
 
 ![Moving the printed knight and pawns directly on an original Chessleaf study page](docs/chessleaf-demo.gif)
 
@@ -57,7 +57,9 @@ The local server has one shared library and assumes a trusted computer/network. 
 
 ## Pick up on another device
 
-A hosted installation uses **Render for the app, Neon for saved records, and a private S3 bucket for uploaded books and corrected artwork**. Phone and laptop open the same HTTPS address and use the same library password. Your laptop can be switched off.
+A hosted installation uses **Render for the app, Neon for accounts and saved records, and a private S3 bucket for uploaded books and corrected artwork**. Anyone can create an account; each account has its own books, annotations, reading position, and model connections. Sign in to the same account on your phone and laptop. Your laptop can be switched off.
+
+Sign in with a username or email and password. Google and GitHub sign-in are also supported when the server owner configures those providers. Connect additional sign-in methods through **Settings → Manage account**; matching email addresses never silently combine accounts. Email password recovery requires an email service configured by the server owner.
 
 Books, confirmed passages, corrections, analysis, and reading position are saved on the server. Reopen a book through **Your books**, or reload the app, to load the latest saved work. The reading place advances after a page finishes loading. This supports moving between devices; simultaneous edits to the same analysis use the last save, rather than merging competing branches automatically.
 
@@ -90,6 +92,7 @@ npm run build
 npx playwright test --config playwright.board.config.ts
 npx playwright test --config playwright.linking.config.ts
 npx playwright test --config playwright.pwa.config.ts
+npx playwright test --config playwright.accounts.config.ts
 ```
 
 Use `npm run dev` with a backend on port 8766 for Vite development. Browser tests use separate ports and temporary data directories. Reader tests use `CHESSLEAF_TEST_BOOK` when provided; private books and recovered artwork are never committed. `CHESSLEAF_PYTHON` selects the test interpreter, and `CHESSLEAF_PORT_OFFSET` moves test ports. The optional Postgres recovery test uses `CHESSLEAF_TEST_DATABASE_URL` and an isolated temporary schema.

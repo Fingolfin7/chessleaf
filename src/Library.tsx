@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import "./library.css";
 import { InstallChessleaf } from "./PwaControls";
-import { isHostedLibrary } from "./hosting";
+import { isHostedLibrary, storageKey } from "./hosting";
 
 export type LibraryBook = {
   id: string;
@@ -49,7 +49,7 @@ export function Library({ books, currentId, onOpen, onAdd, onClose }: Props) {
               const saved = Number(
                 isHostedLibrary()
                   ? (book.initialPage ?? 0)
-                  : localStorage.getItem(`chessleaf:${book.id}`),
+                  : localStorage.getItem(storageKey(`chessleaf:${book.id}`)),
               );
               return (
                 <li key={book.id}>

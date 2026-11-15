@@ -3,14 +3,24 @@ import io
 import json
 import time
 import urllib.request
+import urllib.parse
+import http.cookiejar
+import re
 
 import pymupdf
 from PIL import Image, ImageDraw
 
 
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+account_id = None
+
+
 def request(path, data=None, headers=None):
-    with urllib.request.urlopen(urllib.request.Request(
-        "http://127.0.0.1:10000" + path, data=data, headers=headers or {},
+    headers = dict(headers or {})
+    if account_id:
+        headers["X-Chessleaf-Account"] = account_id
+    with opener.open(urllib.request.Request(
+        "http://127.0.0.1:10000" + path, data=data, headers=headers,
     ), timeout=90) as response:
         return response.read()
 
@@ -23,6 +33,16 @@ for attempt in range(60):
         if attempt == 59:
             raise
         time.sleep(.5)
+
+if json.loads(request("/api/library/config")).get("accounts"):
+    page = request("/api/accounts/signup/").decode()
+    csrf = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', page).group(1)
+    password = "Container!orchard!violet!8726"
+    body = urllib.parse.urlencode({"csrfmiddlewaretoken": csrf, "username": "containercheck", "email": "containercheck@example.test", "password1": password, "password2": password}).encode()
+    request("/api/accounts/signup/", body, {"Content-Type": "application/x-www-form-urlencoded"})
+    session = json.loads(request("/api/library/config"))
+    assert session["authenticated"]
+    account_id = session["user"]["id"]
 
 image = Image.new("RGB", (400, 400), "white")
 draw = ImageDraw.Draw(image)
@@ -47,4 +67,4 @@ page = json.loads(request(f"/api/books/{book['id']}/pages/0"))
 assert page["width"] == 1600 and page["height"] == 2400
 assert page["boards"], "Synthetic checkerboard was not detected"
 assert request(page["imageUrl"]).startswith(b"\x89PNG")
-print("Container health, upload, rendering, ONNX recognition and image delivery passed under the 512 MB limit.")
+print("Container accounts, upload, rendering, ONNX recognition and image delivery passed under the 512 MB limit.")
