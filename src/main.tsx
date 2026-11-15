@@ -37,6 +37,8 @@ import {
 import { PassagePanel } from "./PassagePanel";
 import { PositionEditor } from "./PositionEditor";
 import { Library, type LibraryBook } from "./Library";
+import { useEngine } from "./useEngine";
+import { EnginePanel, EvaluationBar } from "./EnginePanel";
 
 capturePairingFragment();
 
@@ -131,6 +133,14 @@ function App() {
   contextRef.current = `${book?.id}:${index}:${active}`;
   const current = active ? statuses[active] : null;
   const activeDiagram = page?.boards.find((d) => d.id === active);
+  const engine = useEngine(
+    activeDiagram
+      ? activeDiagram.unread
+        ? ""
+        : (current?.fen ?? activeDiagram.fen)
+      : null,
+    activeDiagram?.id ?? null,
+  );
   const rootTurn = (activeDiagram?.fen.split(" ")[1] ?? "w") as "w" | "b";
   const ownTree =
     active && activeDiagram ? analysis[active]?.[rootTurn] : undefined;
@@ -825,6 +835,12 @@ function App() {
                         }
                       />
                       {expanded && active === d.id && (
+                        <EvaluationBar
+                          engine={engine}
+                          orientation={d.orientation}
+                        />
+                      )}
+                      {expanded && active === d.id && (
                         <button
                           className="close-expanded"
                           aria-label="Return to page"
@@ -964,6 +980,15 @@ function App() {
                     ))}
                   </div>
                 </>
+              )}
+              {active && (
+                <EnginePanel
+                  engine={engine}
+                  onPlay={(uci, fen) => {
+                    const board = handles.current[active];
+                    if (board?.getFen() === fen) board.playUci(uci, true);
+                  }}
+                />
               )}
               {active && !!ownLine.length && (
                 <div
