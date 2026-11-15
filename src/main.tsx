@@ -1070,6 +1070,28 @@ function App() {
                 pageImageUrl={page.imageUrl}
                 pageWidth={page.width}
                 pageHeight={page.height}
+                onPlay={playSequence}
+                boardPath={current?.path}
+                diagram={activeDiagram}
+                diagramNumber={
+                  page.boards.findIndex((d) => d.id === active) + 1
+                }
+                onDiagramChange={(updated) => {
+                  // The panel stays open and checks its reading again.
+                  setPage(
+                    (previous) =>
+                      previous && {
+                        ...previous,
+                        boards: previous.boards.map((d) =>
+                          d.id === updated.id ? { ...d, ...updated } : d,
+                        ),
+                      },
+                  );
+                  const fields = updated.fen.split(" ");
+                  if (fields.length >= 4) fields[3] = "-";
+                  setSourceStartFen(fields.join(" "));
+                  setNotice("Position saved. It will be used from now on.");
+                }}
                 onResult={(value) => {
                   setParsed({
                     ...value,

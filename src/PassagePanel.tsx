@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { type AISettings, readJSON, sessionRequest } from "./ai";
+import type { Diagram } from "./Board";
+import { BranchReview } from "./BranchReview";
+import { PositionEditor } from "./PositionEditor";
+import { RepairSuggestion } from "./RepairSuggestion";
 import type {
   InterpretedLine,
+  LineMove,
+  RepairOption,
   SourceLink,
   SourceRect,
 } from "./SourceSelection";
+import { TranscriptReview } from "./TranscriptReview";
 import "./passages.css";
 
 type Props = {
@@ -30,6 +37,14 @@ type Props = {
   pageImageUrl?: string;
   pageWidth?: number;
   pageHeight?: number;
+  /** Play a line from the diagram on the board. */
+  onPlay?: (moves: LineMove[]) => void;
+  /** The moves on the board from the diagram, as UCI. */
+  boardPath?: string[];
+  diagram?: Diagram;
+  diagramNumber?: number;
+  /** The diagram's position was corrected from this panel. */
+  onDiagramChange?: (diagram: Diagram) => void;
 };
 export function PassagePanel(props: Props) {
   const {
@@ -59,7 +74,9 @@ export function PassagePanel(props: Props) {
   const request = useRef<AbortController | null>(null),
     panel = useRef<HTMLElement>(null),
     sequence = useRef(0),
-    manualText = useRef("");
+    manualText = useRef(""),
+    recheck = useRef<string | null>(null);
+  const [editing, setEditing] = useState<RepairOption | null>(null);
   const rectSignature = useRef(JSON.stringify(rects)),
     previousFen = useRef(startFen);
   useEffect(
@@ -84,6 +101,12 @@ export function PassagePanel(props: Props) {
       props.onInvalidate();
       setSaved(false);
       setBusy("");
+      // A correction made from this panel: check the same reading again.
+      if (recheck.current) {
+        const draft = recheck.current;
+        recheck.current = null;
+        revise(draft);
+      }
     }
   }, [rects, startFen]);
   useEffect(() => {
@@ -181,6 +204,87 @@ export function PassagePanel(props: Props) {
       if (seq === sequence.current) setBusy("");
     }
   }
+  const draftId =
+    result?.draftId ??
+    result?.linkDraft?.draftId ??
+    result?.linkDraft?.id ??
+    initialLink?.id;
+  /** Re-derive the reading on the server: a variation start, or a new position. */
+  async function revise(draft: string, branch?: string, start?: string) {
+    const seq = ++sequence.current;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(branch ? "Moving the variation…" : "Checking the passage again…");
+    setError("");
+    try {
+      const value = await readJSON<InterpretedLine>(
+        `/api/books/${bookId}/lines/revise`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            draftId: draft,
+            ...(branch ? { branch, start } : {}),
+          }),
+        },
+      );
+      if (seq !== sequence.current) return;
+      setResult(value);
+      setSaved(false);
+      props.onResult(value);
+    } catch (e) {
+      if (seq === sequence.current && (e as Error).name !== "AbortError")
+        setError((e as Error).message);
+    } finally {
+      if (seq === sequence.current) setBusy("");
+    }
+  }
+  function diagramChanged(updated: Diagram) {
+    setEditing(null);
+    const fields = updated.fen.split(" ");
+    if (fields.length >= 4) fields[3] = "-";
+    if (draftId) {
+      if (fields.join(" ") === startFen) revise(draftId);
+      else recheck.current = draftId;
+    }
+    props.onDiagramChange?.(updated);
+  }
+  async function correctDiagram(option: RepairOption) {
+    setBusy("Saving the corrected position…");
+    setError("");
+    try {
+      const response = await fetch(
+        `/api/books/${bookId}/diagrams/${diagramId}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            rows: option.rows,
+            orientation: option.orientation,
+            turn: option.turn,
+          }),
+        },
+      );
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok)
+        throw new Error(
+          typeof body.detail === "string"
+            ? body.detail
+            : "The position could not be saved. Try again.",
+        );
+      setBusy("");
+      diagramChanged(body);
+    } catch (e) {
+      setBusy("");
+      setError((e as Error).message);
+    }
+  }
+  const unconfirmed = !!result?.branches?.some(
+    (branch) => branch.status === "suggested",
+  );
+  const reading = !!result?.transcript?.trim();
   function editText(next: string) {
     manualText.current = next;
     setText(next);
@@ -206,10 +310,21 @@ export function PassagePanel(props: Props) {
         </button>
       </header>
       {props.needsReview && !result && (
-        <p className="passage-warning" role="status">
-          The diagram’s starting position changed. Read this passage again
-          before replaying it.
-        </p>
+        <div className="passage-warning" role="status">
+          <p>
+            The diagram’s starting position changed. Read this passage again
+            before replaying it.
+          </p>
+          {initialLink && (
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => revise(initialLink.id)}
+            >
+              Check the saved reading again
+            </button>
+          )}
+        </div>
       )}
       <div className="passage-areas">
         <div>
@@ -231,42 +346,51 @@ export function PassagePanel(props: Props) {
           {rects.length ? "Select another area" : "Select passage"}
         </button>
       </div>
-      {!!rects.length && (
-        <ol className="crop-list">
-          {rects.map((rect, i) => (
-            <li key={i}>
-              <div>
-                Area {i + 1}
-                <button
-                  type="button"
-                  aria-label={`Remove area ${i + 1}`}
-                  disabled={!!busy}
-                  onClick={() => {
-                    props.onRectsChange(rects.filter((__, j) => i !== j));
-                    setResult(null);
-                    setSaved(false);
-                  }}
-                >
-                  Remove
-                </button>
-              </div>
-              {props.pageImageUrl && (
-                <svg
-                  viewBox={rect.join(" ")}
-                  role="img"
-                  aria-label={`Selected area ${i + 1}`}
-                >
-                  <image
-                    href={props.pageImageUrl}
-                    width={props.pageWidth}
-                    height={props.pageHeight}
-                  />
-                </svg>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
+      <div className={reading && rects.length ? "passage-compare" : undefined}>
+        {!!rects.length && (
+          <ol className="crop-list">
+            {rects.map((rect, i) => (
+              <li key={i}>
+                <div>
+                  Area {i + 1}
+                  <button
+                    type="button"
+                    aria-label={`Remove area ${i + 1}`}
+                    disabled={!!busy}
+                    onClick={() => {
+                      props.onRectsChange(rects.filter((__, j) => i !== j));
+                      setResult(null);
+                      setSaved(false);
+                    }}
+                  >
+                    Remove
+                  </button>
+                </div>
+                {props.pageImageUrl && (
+                  <svg
+                    viewBox={rect.join(" ")}
+                    role="img"
+                    aria-label={`Selected area ${i + 1}`}
+                  >
+                    <image
+                      href={props.pageImageUrl}
+                      width={props.pageWidth}
+                      height={props.pageHeight}
+                    />
+                  </svg>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+        {reading && result && (
+          <TranscriptReview
+            line={result}
+            boardPath={props.boardPath}
+            onPlay={props.onPlay}
+          />
+        )}
+      </div>
       <label className="passage-text-label" htmlFor="passage-text">
         Passage text
       </label>
@@ -335,12 +459,17 @@ export function PassagePanel(props: Props) {
         )}
         <button
           type="button"
-          disabled={!!busy || !result?.moves.length || saved}
+          disabled={!!busy || !result?.moves.length || saved || unconfirmed}
           onClick={save}
         >
           {saved ? "Passage link saved" : "Save passage link"}
         </button>
       </div>
+      {unconfirmed && (
+        <p className="passage-warning">
+          Confirm or change the suggested variation start before saving.
+        </p>
+      )}
       {busy && <p role="status">{busy}</p>}
       {error && (
         <p className="passage-error" role="alert">
@@ -358,6 +487,15 @@ export function PassagePanel(props: Props) {
           review the text before saving.
         </p>
       )}
+      {result?.repair && (
+        <RepairSuggestion
+          repair={result.repair}
+          diagramNumber={props.diagramNumber}
+          busy={!!busy}
+          onApply={correctDiagram}
+          onEdit={setEditing}
+        />
+      )}
       {result && (
         <div className="passage-result">
           <div className="passage-result-heading">
@@ -373,12 +511,29 @@ export function PassagePanel(props: Props) {
             </span>
           </div>
           {props.children}
+          {draftId && result.branches && (
+            <BranchReview
+              branches={result.branches}
+              busy={!!busy}
+              onChoose={(branch, start) => revise(draftId, branch, start)}
+            />
+          )}
           {!result.moves.length && (
             <p>
               No verified moves found. Check the text and starting position.
             </p>
           )}
         </div>
+      )}
+      {editing && props.diagram && (
+        <PositionEditor
+          bookId={bookId}
+          diagram={props.diagram}
+          number={props.diagramNumber ?? 1}
+          suggestion={editing}
+          onClose={() => setEditing(null)}
+          onSaved={diagramChanged}
+        />
       )}
     </section>
   );
