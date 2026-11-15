@@ -3,6 +3,8 @@
 <p align="center"><strong>Stay in the book. Play on the page.</strong></p>
 <p align="center">An interactive reader for your chess books, with the diagrams’ original pieces and printing.</p>
 
+<p align="center"><a href="https://chessleaf.onrender.com">Open the hosted library ↗</a> · Library password required</p>
+
 ![Moving the printed knight and pawns directly on an original Chessleaf study page](docs/chessleaf-demo.gif)
 
 <p align="center"><sub>Actual reader capture: Ng5, …d5, exd5. The study page was created for this demonstration.</sub></p>

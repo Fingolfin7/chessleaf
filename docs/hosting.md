@@ -2,6 +2,8 @@
 
 The Vite frontend and Python API share one HTTPS origin. Hosted mode is a private, single-owner library, shared by devices that know its password. It is not a public multi-user service.
 
+The current library is [chessleaf.onrender.com](https://chessleaf.onrender.com), deployed from `fable/next-work` on Render's free Frankfurt service. Neon stores its records in Frankfurt; the private S3 bucket is in Stockholm. Its library password and infrastructure credentials are kept outside this repository.
+
 ## Infrastructure
 
 - **Render:** one Docker web service on the free plan, one instance and one Uvicorn worker. The image builds the frontend and includes the recognition model. Health: `/api/health`.
