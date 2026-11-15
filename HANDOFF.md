@@ -1,6 +1,6 @@
 # Current development checkpoint
 
-Updated 2026-11-11. This file records the model-assisted linking iteration following the first working prototype.
+Updated 2026-11-15. This file records the model-assisted linking iteration following the first working prototype. The latest state is in the last "Session checkpoint" section; earlier sections are history.
 
 ## Product goal
 
@@ -40,10 +40,12 @@ The first association workflow lets the reader choose a diagram and mark its pas
 
 ## Next work
 
-1. Improve piece reading on print fonts (see "Known gaps" in the latest checkpoint); glyph voting across a book is the leading idea.
-2. Test physical-phone use and review the passage flow on dense, multi-column pages and books with older notation.
-3. Improve correction for uncertain positions and branch starts. Compare vision output to the actual printed passage because legal replay alone cannot verify the transcription.
-4. Evaluate automatic association after the manual linking flow is reliable across more books.
+The four items listed here on 2026-11-11 were worked on 2026-11-15 (see that checkpoint). What is open now:
+
+1. Test on a physical phone or simulator: HTTPS trust, installing the app, notch and home-indicator spacing, the engine on a real phone, Safari. Only Pixel emulation in desktop Chrome has been run.
+2. Piece type and empty squares still rest on the tile model alone. Coarse scans of hatched boards read empty squares as pieces (Batsford Openings, 1001 Brilliant Chess Sacrifices) and one small scan reads pawns as knights (the small-format My System). The same per-book glyph sorting could vote on type.
+3. Automatic association: segment paragraphs, columns and variation roots, anchor on diagram references, then label a random held-out set before offering suggestions. Numbered puzzle books are the best first target.
+4. Try the passage review, variation starts and position repair with a live model on dense pages; they have mocked and local coverage only.
 
 ## Session checkpoint, 2026-11-11 (Fable)
 
@@ -85,6 +87,55 @@ Survey and probe scripts lived in the session scratchpad, not the repo. The meth
 - Analysis removal follows the path of moves on the board, so transpositions retain separate branches. Analysis saves are queued in browser storage until the server acknowledges them. Failed saves can be retried from the reader.
 - Saved passages are checked against the current diagram before replay. Stale drafts are rejected on save, and a reread can replace the saved link in place.
 
+## Session checkpoint, 2026-11-15 (Fable, with Sol 6.1 and Opus 5.5 subagents)
+
+Branch `fable/next-work`, pushed, not merged into `main`. Five streams, four of them delegated and merged.
+
+### Piece reading (Fable)
+
+- **Colour from each book's own print** (`server/glyphs.py`). For each piece type and square shade, a book's tiles are aligned, sorted into two shapes (seeded by how light the glyph's interior is, refined by nearest average), and the split is kept only if it makes at least two sampled positions more plausible and almost none less (`oddness`: kings, piece counts, same-shade bishops). Ink density alone and unvalidated clustering both fail; the chess check is what makes it safe. Only colour is decided; type and empty squares stay with the tile model.
+- **Measured** on 16 sampled pages from each of the 78 PDFs: 21 books get corrections, 665 squares change, impossible-count total 914 to 410 (Ultimate Chess Puzzle Book 212 to 10, Logical Chess 63 to 1, Nunn's Understanding Chess Middlegames 36 to 2). Changed tiles were reviewed by eye in montages; all seen were white pieces that had been read as black. Books the tile model already reads well learn nothing and are untouched.
+- **Flow** (`server/app.py`). `scan_artwork` samples until twelve cutouts and `GLYPH_BOARDS` (32) diagrams are seen or 80 pages are read, learns, writes `glyphs.npz` and `glyphs.json` (`generation` 0 means nothing to apply). With a model, the cutout pool is reset and sampled pages are read again. `process_page` keeps `page-N-v4.json` but records `glyphs`; a page cached under another generation is read again and its art files get a `-v4gN` prefix. The reader polls `/artwork` until sampling ends and replaces diagrams whose position changed. Sampling took 20 and 33 seconds on two image-heavy books and 82 seconds on Tactics Time. If the server stops before sampling ends, it starts over next time.
+- **Sharper tiles.** Many scans are 300 to 600 dpi while pages render at about 144 dpi. Each diagram is re-rendered alone at up to four times the page render for the glyph tiles (`detail` in `process_page`). The tile model still reads from the page render, and cutouts are still cut from it.
+- **Stretched diagrams.** A picture placed in a box of another shape than its pixels gives a height scaling to undo before looking for squares (`stretched_boards`). This finds Tactics Time, which stores 450x450 diagrams in 242x320 point boxes.
+- **Orientation** (`facing`). A king at home the other way round, backed by pawn evidence of five or more, turns the board. In the sample this turned 12 more genuine diagrams (Alekhine, Bill Harvey, Visualwize) and none in the endgame books.
+- **False diagrams.** A rectangle with two flat ranks or files (the foot of one diagram, the caption, the head of the next) is rejected in `grid_quality`; 30 such rectangles went from the sampled pages of 1001 Brilliant Chess Sacrifices alone. One flat line is allowed, because real boards with a loose edge have one.
+- **A Windows race fixed.** `book.json` was read outside the store's lock while opening the book replaced it; the longer sampling made "Access is denied" likely. All access now goes through `server/store.py`, which also retries a refused replace.
+
+### Engine (Sol 6.1)
+
+`stockfish@19.0.1`, build `stockfish-19-lite-single` (about 1.9 MB, single-threaded, no `SharedArrayBuffer`, so it works over plain LAN http). `build/engineAssets.ts` serves it from `node_modules` in development and copies it to `dist/engine/stockfish-19.0.1/` on build; no binaries are tracked. Off by default, remembered in `localStorage`, nothing downloaded until switched on. The study bar shows the evaluation from White's side, depth and a six-ply line; the first move can be played and lands in the saved analysis; a thin bar sits beside the enlarged board only. Searches stop at depth 22 or about 8 seconds, pause when the tab is hidden, and never start on an unplayable position. Code: `src/engine.ts`, `src/useEngine.ts`, `src/EnginePanel.tsx`, `tests/engine.test.ts`.
+
+### Installable app and HTTPS (Sol 6.1)
+
+`public/manifest.webmanifest`, icons generated from `leaf.svg`, `public/sw.js` (hand-written: shell assets cache-first, navigations network-first with the shell promoted only after its assets are cached, `/api/` never cached, engine files cached after first use), `src/pwa.ts`, `src/PwaControls.tsx`. `.\run.ps1 -Lan -Https` serves TLS from a local certificate authority kept in `<data>/tls/` (`server/tls.py`); the server certificate is renewed when the machine's names or private addresses change; only the public CA certificate is downloadable (`/api/tls/ca.crt`). README has the Android and iOS trust steps. `server/static.py` now holds one static-files class for both the no-cache entry points and the WASM type. The pairing token is still in session storage, so an installed app must be paired again after it is closed; making it durable is a security decision left to the owner.
+
+### Passage review, variation starts, position repair (Opus 5.5)
+
+The agent ran out of usage after committing but before reporting; its eight commits were merged and verified by the full test run, and its README paragraphs describe the behaviour. `server/passage_review.py`: every variation start with the other places it could start, a withheld branch tried at every verified position (unique fit attached as a suggestion that must be confirmed before saving), printed move numbers checked, model moves compared with the book's own text layer where one exists (`printCheck`). `server/position_repair.py`: when a passage stops at its first moves, one changed square, side to move or orientation is suggested if it makes most of the passage play; ties are listed; nothing is saved without the reader. `POST /lines/revise` re-derives a reading from the stored source without a model call. Frontend: `src/TranscriptReview.tsx`, `src/BranchReview.tsx`, `src/RepairSuggestion.tsx`. Local OCR as a second opinion was measured and left out (6 to 36 seconds per crop and dropped lines). Not yet tried with a live model.
+
+### Automatic association study (Sol 6.1)
+
+No model calls. Prototype `server/association.py` (pure functions, no routes), tests, and `tools/association_study.py` with instructions; the full report and labels are outside the repo under the system temp folder `chessleaf-association-20261115`.
+
+- Text layers by file (up to twelve pages each): 35 of 80 predominantly real text, 25 OCR, 19 none, 1 mixed. So about 44% of the library is eligible for association without a model, as a ceiling.
+- 61 diagrams across ten books checked by eye, deliberately enriched for hard cases and not held out: the top candidate was right for 30, wrong for 30, one unresolved. Length of legal replay did not pick the right fragment within a game's own analysis (later variations often replay from the diagram too).
+- Legal replay does reject unrelated diagrams: from the 30 correct passages, 0 of 380 wrong-diagram pairs replayed four plies. In the broader unverified pool, six-ply false matches still occurred (18 of 1,782), mostly similar opening positions.
+- Reliable signals in the sample: text starting immediately under the diagram (4 of 4) and a matching diagram or puzzle number (7 of 7). Numbered puzzle books did best (Desert Island Puzzle Omnibus 6 of 6).
+- Recommendation: never link silently. A conservative gate (score 70 or more, six plies, margin 12, immediate run or matching reference, no review flag) offered 1 of 209 diagrams. Scanned books would need about one model request per page (median 271 pages a book), which is a cost decision for the owner.
+- It also found that the notation parser accepts a printed capture onto an empty square; the prototype checks this separately, the parser itself was not changed.
+
+### Checks on the merged branch
+
+179 Python tests; production build; browser suites: board and engine 21, linking 36 (desktop and Pixel), PWA 10, reader 8 and live linking 2 with the private Dvoretsky PDF in isolated data folders. GitHub CI passed pytest, build, board and linking on the merged code; its PWA step failed only because the runner has no `.venv`, fixed by `CHESSLEAF_PYTHON: python` in `checks.yml` (check the next run). On a cold dev server the first board test can time out locally; a second run passes.
+
+### Not done
+
+- **Phone simulator.** The EAS Simulator refused to open: no EAS project is chosen for that host in T3 Code's Settings, and Chessleaf is not an Expo project. Phone-size checks are Pixel emulation only. The header was fixed for phone widths during those checks (three buttons no longer push "Open a book" off the edge).
+- **Invisible Chess Moves.** Its diagrams are text in a chess font the file does not carry, so every viewer shows letters. The letters do encode the position (upper and lower case for the square shade), so it could be decoded from the text layer; not attempted.
+- The five books that each lost one diagram against the old detector, and Quality Chess figurines in text layers, were not looked at.
+- Engine: multi-threading (needs HTTPS plus isolation headers) and endgame tablebases were left out on purpose.
+
 ## Local development
 
 Checkout: `C:\Users\mushu\Documents\Programming\TS\chessleaf`
@@ -93,7 +144,7 @@ Private test PDF: `C:\Users\mushu\Desktop\Dvoretskys-Endgame-manual-2nd-edition.
 
 Start: `.\run.ps1 -Lan`; local launcher config in ignored `.chessleaf/launcher.json` remembers the private PDF.
 
-Run `.\.venv\Scripts\python -m pytest -q` and `npm run build`. Browser configs cover the board, reader, and mocked linking. `playwright.live.config.ts` runs the actual PDF integration in an isolated local data directory when `CHESSLEAF_TEST_BOOK` is set.
+Run `.\.venv\Scripts\python -m pytest -q` and `npm run build`. Browser configs cover the board and engine, reader, mocked linking, and the installed-app shell (`playwright.pwa.config.ts`). Set `CHESSLEAF_PORT_OFFSET` to shift every config's port and `CHESSLEAF_PYTHON` to use a Python outside this checkout, for example from a second worktree. `playwright.live.config.ts` runs the actual PDF integration in an isolated local data directory when `CHESSLEAF_TEST_BOOK` is set.
 
 Dependencies changed: `opencv-python` replaces `opencv-python-headless` to match RapidOCR requirements. Both should not be installed simultaneously. Runtime now also needs `httpx`, `cryptography`, and `rapidocr_onnxruntime`.
 

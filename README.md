@@ -54,11 +54,12 @@ Pairing stays in **session storage**. A phone may need to be paired again after 
 ## What works
 
 - PDF page rendering, including image-only scans; stable-layout rendering of EPUB and MOBI.
-- Automatic discovery of upright printed diagrams from their 8x8 square pattern, with or without a frame, on plain, hatched or coloured boards, then per-square ONNX recognition.
+- Automatic discovery of upright printed diagrams from their 8x8 square pattern, with or without a frame, on plain, hatched or coloured boards, then per-square ONNX recognition. A square diagram picture that a book stretches to fill its page is found too.
+- Each book teaches Chessleaf its own printing. Print fonts that shade their white pieces make the recognition model call them black; Chessleaf sorts a book's examples of each piece into its two shapes and uses the result only where it leaves the sampled positions more like chess positions. A page read before this is known is read again, and the reader is told when a diagram changed.
 - **Correct position** opens the printed diagram with a marker on every square showing what was read. Set pieces, the side to move, and which side is at the bottom; hard-to-read squares are outlined. A diagram that was found but could not be read can be set by hand. Corrections are kept and the movable artwork is rebuilt from them.
 - Your own moves on a diagram are saved as you make them, with variations, and are offered again under **Your analysis** whenever you return to the page.
 - **Engine analysis** is an optional second opinion on the selected position: White's evaluation, search depth and a short best line. It starts off, remembers your choice on this browser, and downloads the small Stockfish engine only when enabled. Tap its first move to add it to your own analysis. An evaluation bar appears beside enlarged diagrams only. Analysis runs locally in a worker, pauses in hidden tabs, and stops after depth 22 or eight seconds per position.
-- Each book remembers its piece artwork. Opening a book samples pages in the background until all twelve pieces have been found, so promotions and corrections use the book's own printing.
+- Each book remembers its piece artwork. Opening a book for the first time samples pages in the background (usually under a minute) until all twelve pieces and about thirty diagrams have been seen, so promotions and corrections use the book's own printing.
 - In-place legal chess moves, captures, explicit promotion choice when matching artwork is available, undo, reset, keyboard controls, and enlargement without losing the position.
 - Exact original diagram image before moving and after reset. After a move, reconstructed backgrounds and transparent scanned piece cutouts maintain the book's style.
 - **Follow a line** reads pasted notation excerpts in algebraic, figurine, and common English descriptive notation (`P-K4`, `Kt-KB3`, captures, castling, promotion). Verified main lines and parenthesized variations are clickable. Ambiguities stop that branch rather than being guessed.
@@ -82,7 +83,7 @@ Provider credentials are encrypted on the server (Windows DPAPI; a private Ferne
 
 ## Current limits
 
-This is the artwork/interaction proof, not a finished universal chess OCR reader. Recognition assumes White at the bottom unless the pawns and kings only make sense the other way; set it in **Correct position** otherwise. Piece reading is weakest on heavily shaded print fonts, where a white piece can be read as black; skewed photos, boards stretched out of square, diagrams set in a chess font, and damaged scans are not handled. Low-confidence readings must be checked against the page.
+This is the artwork/interaction proof, not a finished universal chess OCR reader. Recognition assumes White at the bottom unless a king is at home the other way round and the pawns agree; set it in **Correct position** otherwise. A book's own printing settles which side a piece belongs to only once enough of its diagrams have been sampled, and only for pieces where the evidence is clear; which piece it is, and whether a square is empty, still rest on the recognition model, which is weakest on coarse scans of hatched boards. Skewed photos, diagrams set in a chess font that the file does not carry, and damaged scans are not handled. Low-confidence readings must be checked against the page.
 
 Whose turn it is is inferred only when check establishes it; otherwise White is a starting assumption. Set **First to move** to match the book; the choice is remembered. Castling rights and en passant are not recovered from static diagrams. Piece cutouts can retain scan artefacts. A piece the book never prints cannot be shown in its style; a move needing it is blocked with an explanation.
 

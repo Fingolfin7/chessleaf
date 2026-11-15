@@ -114,6 +114,22 @@
   }
   .topbar-actions > button {
     font-size: 12px;
-    padding: 7px 10px;
+    padding: 7px 9px;
+    white-space: nowrap;
+  }
+  /* Three actions and the wordmark must share one phone-width row. */
+  .topbar-actions .open-book span {
+    display: none;
+  }
+  .topbar .brand {
+    font-size: 22px;
+    gap: 7px;
+    min-width: 0;
+  }
+}
+@media (max-width: 400px) {
+  /* The leaf alone names the app on the narrowest phones. */
+  .topbar .brand {
+    font-size: 0;
   }
 }

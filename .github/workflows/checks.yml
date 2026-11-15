@@ -28,4 +28,7 @@ jobs:
       # Browser tests use the Google Chrome already on the runner; nothing is downloaded.
       - run: npx playwright test --config playwright.board.config.ts
       - run: npx playwright test --config playwright.linking.config.ts
+      # This one starts the real server, which here runs on the runner's Python.
       - run: npx playwright test --config playwright.pwa.config.ts
+        env:
+          CHESSLEAF_PYTHON: python
