@@ -1,0 +1,73 @@
+.study-bar:has(.engine-row) {
+  flex-wrap: wrap;
+}
+.engine-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  flex-basis: 100%;
+  min-width: 0;
+  font-size: 12px;
+  color: #637780;
+  border-top: 1px solid #d9e1e5;
+  padding-top: 8px;
+}
+.engine-row button {
+  font-size: 12px;
+  padding: 5px 9px;
+}
+.engine-toggle[aria-pressed="true"] {
+  background: #d6e6e5;
+}
+.engine-score {
+  color: #24363f;
+  font-variant-numeric: tabular-nums;
+}
+.engine-line {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #24363f;
+}
+.engine-credit {
+  margin-left: auto;
+  color: #637780;
+  font-size: 10px;
+}
+.engine-evaluation-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -20px;
+  width: 8px;
+  background: #24363f;
+  border: 1px solid #829198;
+  overflow: hidden;
+  pointer-events: none;
+}
+.engine-evaluation-bar > span {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  background: #fff;
+}
+.engine-evaluation-bar.is-flipped > span {
+  top: 0;
+  bottom: auto;
+}
+/* The panel measures the study bar, including wrapped controls and saved lines. */
+main.has-active-diagram:has(.engine-row) {
+  padding-bottom: calc(var(--study-bar) + 35px);
+}
+@media (max-width: 700px) {
+  .engine-row {
+    flex-basis: auto;
+    width: 100%;
+  }
+  .engine-evaluation-bar {
+    left: -16px;
+    width: 6px;
+  }
+}

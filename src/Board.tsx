@@ -46,7 +46,7 @@ export type BoardHandle = {
   reset: () => void;
   setTurn: (color: Color) => void;
   getFen: () => string;
-  playUci: (uci: string) => boolean;
+  playUci: (uci: string, byReader?: boolean) => boolean;
   loadFen: (fen: string) => boolean;
   /** Moves played since the position was last set, oldest first. */
   getPath: () => PathMove[];
@@ -221,7 +221,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       getFen() {
         return game?.fen() ?? diagram.fen;
       },
-      playUci(uci) {
+      playUci(uci, byReader = false) {
         if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci)) {
           setMessage("This move could not be read.");
           return false;
@@ -230,7 +230,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
           uci.slice(0, 2) as Square,
           uci.slice(2, 4) as Square,
           uci[4] as PieceSymbol | undefined,
-          false,
+          byReader,
         );
       },
       getPath: path,

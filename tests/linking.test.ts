@@ -566,6 +566,63 @@ test("moves made by hand are saved as analysis with variations", async ({
   await expect.poll(() => saves().at(-1)!.body.nodes.length).toBe(1);
 });
 
+test("engine moves use the reader's saved tree and stay separate from the enlarged diagram", async ({
+  page,
+}, testInfo) => {
+  const mock = await mockAPI(page);
+  await page.goto("/");
+  await page
+    .getByRole("gridcell", { name: "e2 white pawn", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Engine analysis", exact: true })
+    .click();
+  const suggestion = page.getByRole("button", { name: /^Play engine move / });
+  await expect(suggestion).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(".engine-evaluation-bar")).toHaveCount(0);
+  // Stop the search so the clicked SAN cannot change between reading and playing it.
+  await expect(
+    page.getByRole("group", { name: "Engine second opinion" }),
+  ).toHaveAttribute("data-phase", "done", { timeout: 20_000 });
+  const san = await suggestion.innerText();
+  const game = new Chess(fen);
+  const move = game.move(san);
+  await suggestion.click();
+  await expect
+    .poll(
+      () =>
+        mock.calls.find(
+          (call) => call.method === "PUT" && call.path.includes("/analysis/"),
+        )?.body.nodes[0]?.uci,
+    )
+    .toBe(move.lan);
+  const own = page.getByRole("group", { name: "Your analysis" });
+  await expect(
+    own.getByRole("button", { name: san, exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Enlarge", exact: true }).click();
+  await expect(page.locator(".engine-evaluation-bar")).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect
+    .poll(async () => {
+      const board = await page.locator(".diagram.is-expanded").boundingBox();
+      const bar = await page.locator(".study-bar").boundingBox();
+      return board!.y + board!.height < bar!.y;
+    })
+    .toBe(true);
+  const board = await page.locator(".diagram.is-expanded").boundingBox();
+  const evalBar = await page.locator(".engine-evaluation-bar").boundingBox();
+  expect(evalBar!.x + evalBar!.width).toBeLessThan(board!.x);
+  expect(evalBar!.x).toBeGreaterThanOrEqual(0);
+  await page.screenshot({ path: testInfo.outputPath("engine-reader.png") });
+  expect(
+    mock.calls.filter(
+      (call) => call.path.includes("/ai/") && call.method === "POST",
+    ),
+  ).toEqual([]);
+});
+
 test("saved analysis is offered again when the page is reopened", async ({
   page,
 }) => {

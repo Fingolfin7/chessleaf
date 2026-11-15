@@ -16,7 +16,6 @@ import numpy as np
 import pymupdf
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from PIL import Image
@@ -26,6 +25,7 @@ from .diagrams import apply_corrections, create_diagram_router
 from .diagram_ids import identify_diagrams
 from .recognition import detect_boards, page_scale, recover_art
 from .store import read_json, update_json, write_json
+from .static import ReaderStaticFiles
 from .textlayer import read_layer
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -388,4 +388,4 @@ app.include_router(create_diagram_router(book_directory, process_page, page_view
 
 # Register API first; the Vite build provides the installable browser frontend.
 if (ROOT/"dist").is_dir():
-    app.mount("/",StaticFiles(directory=ROOT/"dist",html=True),name="frontend")
+    app.mount("/",ReaderStaticFiles(directory=ROOT/"dist",html=True),name="frontend")
