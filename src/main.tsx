@@ -43,6 +43,7 @@ import { registerPwa } from "./pwa";
 import { LibraryConnection } from "./PwaControls";
 import {
   apiFetch,
+  currentAccount,
   initializeHosting,
   isHostedLibrary,
   storageKey,
@@ -76,6 +77,19 @@ type ParsedLine = InterpretedLine & {
   /** Moves already on the board when a pasted line was read. */
   lead?: { rootFen: string; moves: PathMove[] };
 };
+/** The printed page alone, which the server draws without reading its diagrams. */
+function pageImageUrl(bookId: string, index: number) {
+  const account = currentAccount();
+  return `/api/books/${bookId}/pages/${index}/image${account ? `?account=${encodeURIComponent(account.id)}` : ""}`;
+}
+/** Neighbouring pages fetched ahead, kept briefly so a turn shows at once. */
+const PREFETCH_LIFETIME = 60_000;
+type Prefetched = { at: number; page: Promise<Page> };
+function preloadImage(url: string) {
+  const image = new Image();
+  image.decoding = "async";
+  image.src = url;
+}
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(url, init);
   if (!res.ok) {
@@ -138,7 +152,9 @@ function App() {
     upload = useRef<HTMLInputElement>(null),
     fileSeq = useRef(0),
     parseSeq = useRef(0),
-    contextRef = useRef("");
+    contextRef = useRef(""),
+    prefetched = useRef(new Map<string, Prefetched>()),
+    pageAspect = useRef("");
   contextRef.current = `${book?.id}:${index}:${active}`;
   const current = active ? statuses[active] : null;
   const activeDiagram = page?.boards.find((d) => d.id === active);
@@ -323,10 +339,15 @@ function App() {
     setEditing(null);
     handles.current = {};
     const queued = analysisSaves.merge(book.id, index, {});
+    const key = `${book.id}:${index}`,
+      ahead = prefetched.current.get(key);
+    prefetched.current.delete(key);
     Promise.all([
-      request<Page>(`/api/books/${book.id}/pages/${index}`, {
-        signal: controller.signal,
-      }),
+      ahead && Date.now() - ahead.at < PREFETCH_LIFETIME
+        ? ahead.page
+        : request<Page>(`/api/books/${book.id}/pages/${index}`, {
+            signal: controller.signal,
+          }),
       request<{ analysis: SavedAnalysis }>(
         `/api/books/${book.id}/analysis?page=${index}`,
         { signal: controller.signal },
@@ -340,6 +361,7 @@ function App() {
         for (const [id, trees] of Object.entries(queued))
           initial[id] = { ...initial[id], ...trees };
         setAnalysis(analysisSaves.merge(book.id, index, initial));
+        pageAspect.current = `${p.width}/${p.height}`;
         setPage(p);
         localStorage.setItem(storageKey(`chessleaf:${book.id}`), String(index));
         if (isHostedLibrary()) {
@@ -460,14 +482,37 @@ function App() {
         ?.scrollIntoView({ block: "center", behavior: "instant" });
   }, [lineOpen, expanded]);
   useEffect(() => {
+    if (!book) return;
+    // The printed page is drawn quickly; show it while its diagrams are read.
+    preloadImage(pageImageUrl(book.id, index));
+  }, [book, index]);
+  useEffect(() => {
     if (!book || !page) return;
-    const controller = new AbortController();
-    const next = index + 1;
-    if (next < book.pageCount)
-      apiFetch(`/api/books/${book.id}/pages/${next}`, {
-        signal: controller.signal,
-      }).catch(() => {});
-    return () => controller.abort();
+    // Read the neighbouring pages once the reader pauses on this one, so
+    // turning forward or back shows the page and its diagrams at once.
+    const timer = setTimeout(() => {
+      const now = Date.now();
+      for (const [key, entry] of prefetched.current)
+        if (now - entry.at >= PREFETCH_LIFETIME) prefetched.current.delete(key);
+      for (const neighbour of [index + 1, index - 1]) {
+        if (neighbour < 0 || neighbour >= book.pageCount) continue;
+        const key = `${book.id}:${neighbour}`;
+        if (prefetched.current.has(key)) continue;
+        preloadImage(pageImageUrl(book.id, neighbour));
+        const ahead = request<Page>(`/api/books/${book.id}/pages/${neighbour}`);
+        ahead
+          .then((p) => {
+            for (const d of p.boards) {
+              preloadImage(d.originalUrl);
+              if (d.backgroundUrl !== d.originalUrl)
+                preloadImage(d.backgroundUrl);
+            }
+          })
+          .catch(() => prefetched.current.delete(key));
+        prefetched.current.set(key, { at: now, page: ahead });
+      }
+    }, 250);
+    return () => clearTimeout(timer);
   }, [book, page, index]);
   async function importBook(file?: File) {
     if (!file) return;
@@ -686,7 +731,7 @@ function App() {
             <nav className="page-nav" aria-label="Pages">
               <button
                 aria-label="Previous page"
-                disabled={index === 0 || busy}
+                disabled={index === 0}
                 onClick={() => setIndex((x) => x - 1)}
               >
                 ‹
@@ -714,7 +759,7 @@ function App() {
               </label>
               <button
                 aria-label="Next page"
-                disabled={index >= book.pageCount - 1 || busy}
+                disabled={index >= book.pageCount - 1}
                 onClick={() => setIndex((x) => x + 1)}
               >
                 ›
@@ -728,13 +773,36 @@ function App() {
             <button onClick={() => location.reload()}>Try again</button>
           </div>
         )}
-        {busy && (
+        {busy && (!book || page) && (
           <div className="loading" role="status">
             <span className="loading-leaf">♧</span>
-            {book
-              ? "Preparing the page and its diagrams…"
-              : "Opening your reading desk…"}
+            {book ? "Opening the book…" : "Opening your reading desk…"}
           </div>
+        )}
+        {book && !page && busy && (
+          <>
+            <div className="page-hint" role="status">
+              <span className="live-dot" />
+              Reading the diagrams on this page…
+            </div>
+            <div className="page-desk">
+              <div
+                className="book-page is-loading"
+                style={
+                  pageAspect.current
+                    ? { aspectRatio: pageAspect.current }
+                    : undefined
+                }
+              >
+                <img
+                  className="page-image"
+                  src={pageImageUrl(book.id, index)}
+                  alt={`Page ${index + 1} of ${book.title}`}
+                  draggable={false}
+                />
+              </div>
+            </div>
+          </>
         )}
         {!book && !busy && (
           <section className="empty">

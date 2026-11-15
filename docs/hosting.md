@@ -2,7 +2,7 @@
 
 The Vite frontend and Python API share one HTTPS origin. Anyone can register an account. Each account has its own private books, saved work, and model connections.
 
-The current app is [chessleaf.onrender.com](https://chessleaf.onrender.com), deployed from `fable/next-work` on Render's free Frankfurt service. Neon stores records in Frankfurt; the private S3 bucket is in Stockholm. Infrastructure credentials stay outside this repository.
+The current app is [chessleaf.onrender.com](https://chessleaf.onrender.com), deployed from `main` on Render's free Frankfurt service. Neon stores records in Frankfurt; the private S3 bucket is in Stockholm. Infrastructure credentials stay outside this repository.
 
 ## Infrastructure
 

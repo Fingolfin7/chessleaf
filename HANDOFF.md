@@ -136,6 +136,21 @@ No model calls. Prototype `server/association.py` (pure functions, no routes), t
 - The five books that each lost one diagram against the old detector, and Quality Chess figurines in text layers, were not looked at.
 - Engine: multi-threading (needs HTTPS plus isolation headers) and endgame tablebases were left out on purpose.
 
+## Session checkpoint, 2026-11-16 (Opus 5.5)
+
+Work now goes straight to `main` (owner's choice on 2026-11-16); `fable/next-work` was fast-forwarded into it. `render.yaml` and `docs/hosting.md` now name `main`, but the Render service keeps deploying whatever branch its dashboard tracks until the owner switches it, so the remote `fable/next-work` branch was left in place.
+
+### Faster page turns
+
+The reader used to blank the page and wait for the whole page to be recognised (about 1 second a page on the desktop, far longer on the free hosted service, where the background artwork scan also held the only render slot), and the arrows were disabled meanwhile.
+
+- `GET /api/books/{id}/pages/{n}/image` draws the printed page alone (`page_image`, about 0.2 seconds) without waiting for recognition. `process_page` reuses that picture, and both write it in one step under a per-page image lock. `page_view` now returns this address as `imageUrl`, so the reader downloads each page picture once.
+- Page and picture requests are marked with `reading()`; `scan_artwork` calls `yield_to_reader()` before each page, so background sampling waits while pages are being turned (at most 30 seconds per page, so it still finishes).
+- Reader (`src/main.tsx`): the picture shows at once with a "Reading the diagrams" line, and the diagrams appear when recognised. The arrows stay enabled. A quarter of a second after a page settles, the previous and next pages are fetched with their pictures and diagram art, and kept for a minute; a turn onto one shows in about 35 ms.
+- Measured on cold pages of the Dvoretsky PDF: picture 170 to 200 ms, all diagrams about 0.6 to 1 second later. Before this change, nothing showed for about 0.9 seconds.
+- Dead code removed: `pathTo` (`src/analysis.ts`), `proposal_of` (`server/passage_review.py`).
+- Checks: 196 Python tests; build; browser suites linking 38, reader 8, PWA 10, board and engine 21.
+
 ## Local development
 
 Checkout: `C:\Users\mushu\Documents\Programming\TS\chessleaf`

@@ -32,6 +32,7 @@ from . import cloud, accounts
 from .hosting import install_hosting
 from .library_context import current_root
 from contextvars import copy_context
+from contextlib import contextmanager
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=Path(os.environ.get("CHESSLEAF_DATA_DIR",str(ROOT/".chessleaf")))
@@ -49,6 +50,29 @@ PIECES=[colour+piece for colour in "wb" for piece in "KQRBNP"]
 # Diagrams sampled before deciding how a book prints White and Black.
 GLYPH_BOARDS=32
 _glyphs:dict[str,tuple[int,dict]]={}
+# Pages someone is waiting for, and when the last such request arrived. The
+# background artwork scan steps aside for them so turning pages stays quick.
+_readers=0
+_reader_seen=0.0
+
+
+@contextmanager
+def reading():
+    """Mark a request the reader is waiting on."""
+    global _readers,_reader_seen
+    with _guard: _readers+=1; _reader_seen=time.monotonic()
+    try: yield
+    finally:
+        with _guard: _readers-=1; _reader_seen=time.monotonic()
+
+
+def yield_to_reader(limit:float=30):
+    """Wait while pages are being turned, so background work never delays them."""
+    end=time.monotonic()+limit
+    while time.monotonic()<end:
+        with _guard: busy=_readers>0 or time.monotonic()-_reader_seen<1.5
+        if not busy: return
+        time.sleep(.1)
 
 
 def data_directory() -> Path:
@@ -233,10 +257,10 @@ def scan_artwork(book_id:str,limit:int=80):
                 samples=None if learned else []
                 for index in order:
                     sampled.append(index)
+                    yield_to_reader()
                     try: process_page(book_id,index,samples)
                     except HTTPException: continue
                     if complete() and (samples is None or len(samples)>=GLYPH_BOARDS): break
-                    time.sleep(.05)
                 if samples is not None:
                     model=glyphs.learn(samples) if len(samples)>=6 else {}
                     generation=0
@@ -249,6 +273,7 @@ def scan_artwork(book_id:str,limit:int=80):
                         # Cutouts gathered so far may be filed under the wrong side.
                         write_json(directory/"sprites.json",{"pieces":{},"scanned":False})
                         for index in sampled:
+                            yield_to_reader()
                             try: process_page(book_id,index)
                             except HTTPException: continue
                             if complete(): break
@@ -269,6 +294,64 @@ def artwork_status(book_id:str):
     running=_scans.get(str(directory))
     return {"pieces":found,"missing":[key for key in PIECES if key not in found],"scanning":bool(running and running.is_alive()),
             "glyphs":book_glyphs(directory)[0]}
+
+
+def image_lock(directory:Path,index:int)->threading.Lock:
+    with _guard: return _locks.setdefault(f"{directory}:{index}:image",threading.Lock())
+
+
+def save_page_image(path:Path,pix)->None:
+    """Write the page picture once, in one step, so it is never served half written."""
+    temporary=path.with_name(path.name+"."+uuid.uuid4().hex+".tmp")
+    try:
+        temporary.write_bytes(pix.tobytes("png"))
+        for attempt in range(6):
+            try:
+                os.replace(temporary,path)
+                break
+            except PermissionError:
+                # Windows refuses while the file is being sent or scanned.
+                if path.is_file(): break
+                if attempt==5: raise
+                time.sleep(.05*(attempt+1))
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def render_page(record:dict,index:int):
+    """Open the book and return the page, its pixmap and the scale it was drawn at.
+
+    The caller must keep ``document`` open while it uses the page.
+    """
+    document=pymupdf.open(record["source"])
+    try:
+        if document.is_reflowable: document.layout(width=672,height=1032,fontsize=13)
+        page=document[index]
+        scale=page_scale(page.rect.width,page.rect.height)
+        pix=page.get_pixmap(matrix=pymupdf.Matrix(scale,scale),colorspace=pymupdf.csRGB,alpha=False)
+    except Exception:
+        document.close()
+        raise
+    return document,page,scale,pix
+
+
+def page_image(book_id:str,index:int)->Path:
+    """The page as printed, drawn without waiting for its diagrams to be read."""
+    directory=book_directory(book_id)
+    record=read_json(directory/"book.json",None)
+    if not record or not 0<=index<record["pageCount"]: raise HTTPException(404,"Page not found")
+    path=directory/"assets"/f"page-{index}.png"
+    if path.is_file(): return path
+    with image_lock(directory,index):
+        if path.is_file(): return path
+        if not cloud.restore_file(Path(record["source"])):
+            raise HTTPException(404,"The original book is unavailable. Please upload it again.")
+        try:
+            path.parent.mkdir(exist_ok=True)
+            document,_,_,pix=render_page(record,index)
+            with document: save_page_image(path,pix)
+        except Exception as exc: raise HTTPException(400,"This page could not be rendered. Try another page or book.") from exc
+    return path
 
 
 def process_page(book_id:str,index:int,samples:list|None=None):
@@ -295,14 +378,13 @@ def process_page(book_id:str,index:int,samples:list|None=None):
         try:
             if not cloud.restore_file(Path(record["source"])):
                 raise HTTPException(404,"The original book is unavailable. Please upload it again.")
-            with pymupdf.open(record["source"]) as document:
-                if document.is_reflowable: document.layout(width=672,height=1032,fontsize=13)
-                page=document[index]
-                scale=page_scale(page.rect.width,page.rect.height)
-                pix=page.get_pixmap(matrix=pymupdf.Matrix(scale,scale),colorspace=pymupdf.csRGB,alpha=False)
+            document,page,scale,pix=render_page(record,index)
+            with document:
                 rgb=np.frombuffer(pix.samples,np.uint8).reshape(pix.height,pix.width,3)
                 image_name=f"page-{index}.png"
-                pix.save(assets/image_name)
+                # The picture may already have been drawn for the reader.
+                with image_lock(directory,index):
+                    if not (assets/image_name).is_file(): save_page_image(assets/image_name,pix)
                 text=page.get_text()
                 layer=read_layer(page,scale)
                 def detail(rect):
@@ -383,6 +465,8 @@ def page_view(book_id:str,index:int):
     directory=book_directory(book_id)
     page=copy.deepcopy(process_page(book_id,index))
     prefix=f"/api/books/{book_id}/assets/"
+    # The same address the reader shows while the diagrams are still being read.
+    page["imageUrl"]=f"/api/books/{book_id}/pages/{index}/image"
     shared={key:prefix+entry["file"] for key,entry in book_artwork(directory).get("pieces",{}).items()}
     result=apply_corrections(directory,prefix,page,shared)
     if accounts.enabled():
@@ -390,7 +474,7 @@ def page_view(book_id:str,index:int):
         def scoped(value):
             if isinstance(value,dict): return {key:scoped(item) for key,item in value.items()}
             if isinstance(value,list): return [scoped(item) for item in value]
-            if isinstance(value,str) and value.startswith(prefix): return value+suffix
+            if isinstance(value,str) and (value.startswith(prefix) or value==page["imageUrl"]): return value+suffix
             return value
         result=scoped(result)
     return result
@@ -403,7 +487,14 @@ def page_text(book_id:str,index:int)->dict:
 
 
 @app.get("/api/books/{book_id}/pages/{index}")
-def get_page(book_id:str,index:int): return page_view(book_id,index)
+def get_page(book_id:str,index:int):
+    with reading(): return page_view(book_id,index)
+
+
+@app.get("/api/books/{book_id}/pages/{index}/image")
+def get_page_image(book_id:str,index:int):
+    with reading(): path=page_image(book_id,index)
+    return FileResponse(path,media_type="image/png",headers={"Cache-Control":"private, max-age=86400"})
 
 
 @app.get("/api/books/{book_id}/assets/{filename}")

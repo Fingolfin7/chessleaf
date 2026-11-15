@@ -4,7 +4,7 @@ services:
     runtime: docker
     plan: free
     region: frankfurt
-    branch: fable/next-work
+    branch: main
     healthCheckPath: /api/health
     envVars:
       - key: CHESSLEAF_HOSTED

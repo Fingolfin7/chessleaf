@@ -42,6 +42,40 @@ def test_upload_render_and_private_metadata():
     assert client.get(f"/api/books/{book['id']}/assets/book.json").status_code==404
 
 
+def test_page_picture_is_served_before_its_diagrams_are_read():
+    from server import app as reader
+    with pymupdf.open() as document:
+        for number in range(2):
+            document.new_page(width=400,height=600).insert_text((30,40),f"Picture first {number}")
+        content=document.tobytes()
+    book=client.post("/api/books",files={"file":("Picture first.pdf",content,"application/pdf")}).json()
+    directory=reader.book_directory(book["id"])
+    picture=client.get(f"/api/books/{book['id']}/pages/1/image")
+    assert picture.status_code==200 and picture.headers["content-type"]=="image/png"
+    assert picture.content.startswith(b"\x89PNG")
+    # Only the picture was drawn; the page has not been recognised yet.
+    assert not (directory/"page-1-v4.json").exists()
+    page=client.get(f"/api/books/{book['id']}/pages/1").json()
+    assert page["imageUrl"]==f"/api/books/{book['id']}/pages/1/image"
+    assert client.get(page["imageUrl"]).content==picture.content
+    assert client.get(f"/api/books/{book['id']}/pages/2/image").status_code==404
+    assert not list((directory/"assets").glob("*.tmp"))
+
+
+def test_background_reading_waits_for_page_turns():
+    import threading
+    import time
+    from server import app as reader
+    finished=threading.Event()
+    with reader.reading():
+        waiting=threading.Thread(target=lambda:(reader.yield_to_reader(),finished.set()))
+        waiting.start()
+        time.sleep(.3)
+        assert not finished.is_set()
+    waiting.join(5)
+    assert finished.is_set()
+
+
 def test_reject_invalid_files_and_unknown_ids():
     assert client.post("/api/books",files={"file":("x.exe",b"abc")}).status_code==400
     assert client.post("/api/books",files={"file":("x.pdf",b"bad")}).status_code==400

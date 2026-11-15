@@ -80,17 +80,6 @@ export function removeBranch(tree: AnalysisTree, id: string): AnalysisTree {
   };
 }
 
-/** Moves from the root to a node, in playing order. */
-export function pathTo(tree: AnalysisTree, id: string | null): AnalysisNode[] {
-  const byId = new Map(tree.nodes.map((node) => [node.id, node]));
-  const path: AnalysisNode[] = [];
-  for (let node = id ? byId.get(id) : undefined; node; ) {
-    path.unshift(node);
-    node = node.parent ? byId.get(node.parent) : undefined;
-  }
-  return path;
-}
-
 export type AnalysisMove = LineMove & { id: string };
 
 /** The first move tried at each point is the main line; later tries branch. */

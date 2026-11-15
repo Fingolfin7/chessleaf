@@ -364,7 +364,3 @@ def cross_check(tree: dict, reference: str) -> None:
     for i, (move, _) in enumerate(ours):
         move["printCheck"] = "agrees" if i in matched else "check"
     tree["crossCheck"] = {"source": "book", "checked": len(ours), "agrees": len(matched)}
-
-
-def proposal_of(raw: dict) -> Proposal:
-    return read_proposal(raw)
