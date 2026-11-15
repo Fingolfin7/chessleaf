@@ -16,7 +16,8 @@ import numpy as np
 import pymupdf
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+from .frontend import FrontendFiles
+from .tls import create_tls_router
 from pydantic import BaseModel, Field
 
 from PIL import Image
@@ -311,7 +312,8 @@ from .linked_passages import create_passage_router
 app.include_router(create_ai_router(DATA))
 app.include_router(create_passage_router(DATA, book_directory, page_view, page_text))
 app.include_router(create_diagram_router(book_directory, process_page, page_view, remember_artwork))
+app.include_router(create_tls_router(DATA))
 
 # Register API first; the Vite build provides the installable browser frontend.
 if (ROOT/"dist").is_dir():
-    app.mount("/",StaticFiles(directory=ROOT/"dist",html=True),name="frontend")
+    app.mount("/",FrontendFiles(directory=ROOT/"dist",html=True),name="frontend")

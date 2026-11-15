@@ -16,10 +16,10 @@ FEN = "8/8/3p4/3P4/5k2/3K4/8/8 w - - 0 1"
 RESULT = {"transcript": "1. Kc4", "nodes": [{"id": "m1", "parentId": None, "move": "Kc4", "quote": "Kc4", "isMainline": True}], "unresolved": []}
 
 
-def client_for(path, peer="127.0.0.1", host="127.0.0.1"):
+def client_for(path, peer="127.0.0.1", host="127.0.0.1", scheme="http"):
     app = FastAPI()
     app.include_router(ai.create_ai_router(path))
-    return TestClient(app, base_url="http://" + host + ":8766", client=(peer, 12345))
+    return TestClient(app, base_url=scheme + "://" + host + ":8766", client=(peer, 12345))
 
 
 def headers(client):
@@ -79,6 +79,18 @@ def test_loopback_host_peer_origin_and_phone_pairing(tmp_path):
     assert rebound.get("/api/ai/session").status_code == 403
     assert laptop.get("/api/ai/session", headers={"Origin": "https://attacker.example"}).status_code == 403
     assert laptop.get("/api/ai/settings", headers={"X-Chessleaf-Session": "wrong"}).status_code == 403
+
+
+def test_https_loopback_and_paired_phone_keep_origin_checks(tmp_path):
+    laptop = client_for(tmp_path, host="localhost", scheme="https")
+    response = laptop.get("/api/ai/session", headers={"Origin": "https://localhost:8766"})
+    assert response.status_code == 200
+    h = {"X-Chessleaf-Session": response.json()["sessionToken"]}
+    assert laptop.get("/api/ai/settings", headers={**h, "Origin": "https://localhost:8766"}).status_code == 200
+    assert laptop.get("/api/ai/settings", headers={**h, "Origin": "http://localhost:8766"}).status_code == 403
+    phone = client_for(tmp_path, peer="192.168.1.30", host="192.168.1.20", scheme="https")
+    assert phone.get("/api/ai/session").status_code == 403
+    assert phone.get("/api/ai/settings", headers={**h, "Origin": "https://192.168.1.20:8766"}).status_code == 200
 
 
 def test_fernet_portable_permissions_and_corruption(tmp_path, monkeypatch):
