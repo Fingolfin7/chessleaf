@@ -1,0 +1,112 @@
+"""A private, single-owner library on a public HTTPS host."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import threading
+import time
+from urllib.parse import urlsplit
+
+from fastapi import Form, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+from .cloud import hosted
+
+COOKIE = "__Host-chessleaf"
+LIFETIME = 30 * 86400
+_attempts = {}
+_lock = threading.Lock()
+
+
+def _signature(value: str) -> str:
+    return hmac.new(os.environ["CHESSLEAF_PASSWORD"].encode(), value.encode(), hashlib.sha256).hexdigest()
+
+
+def authenticated(request: Request) -> bool:
+    if not hosted():
+        return False
+    value = request.cookies.get(COOKIE, "")
+    try:
+        expires, signature = value.split(".")
+        return time.time() < int(expires) <= time.time() + LIFETIME + 60 and hmac.compare_digest(signature, _signature(expires))
+    except (ValueError, TypeError):
+        return False
+
+
+def _same_origin(request: Request) -> bool:
+    origin = request.headers.get("origin")
+    if not origin:
+        return True
+    try:
+        source = urlsplit(origin)
+        target = request.url
+        return source.scheme == target.scheme and source.netloc == target.netloc
+    except ValueError:
+        return False
+
+
+def _login(error="", status=200):
+    return HTMLResponse("""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#183e32"><title>Open your library · Chessleaf</title>
+<style>*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;background:#f4f1e8;color:#24372e;font:17px/1.6 system-ui;padding:24px}main{max-width:380px;width:100%}img{width:48px;height:48px}h1{font:normal 38px/1.15 Georgia;margin:24px 0 16px}p{color:#59665c}label{display:block;font-weight:600;margin-top:28px}input,button{width:100%;font:inherit;border-radius:8px;padding:13px 15px}input{border:1px solid #a7afa4;background:#fff;margin:8px 0 16px}button{border:0;background:#234d3d;color:#fff;cursor:pointer}.error{color:#9c3027}small{display:block;margin-top:20px;color:#687469}</style>
+<main><img src="/leaf.svg" alt=""><h1>A little closer<br>to the book.</h1><p>Open your private Chessleaf library.</p><form action="/login" method="post"><label for="password">Library password</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256" autofocus><button>Open your library</button></form><p class="error" role="alert">""" + error + """</p><small>Use the same password on your phone and laptop. Your library stays signed in for 30 days.</small></main></html>""", status_code=status, headers={"Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'"})
+
+
+def install_hosting(app):
+    if hosted() and len(os.environ.get("CHESSLEAF_PASSWORD", "")) < 20:
+        raise RuntimeError("Hosted library password must contain at least 20 characters.")
+
+    @app.middleware("http")
+    async def private_library(request: Request, call_next):
+        if hosted():
+            request.state.library_authenticated = authenticated(request)
+            path = request.url.path
+            if request.method not in {"GET", "HEAD", "OPTIONS"} and not _same_origin(request):
+                return JSONResponse({"detail": "Open this action from Chessleaf itself."}, status_code=403)
+            if path.startswith("/api/") and path not in {"/api/health", "/api/library/config"} and not request.state.library_authenticated:
+                return JSONResponse({"detail": "Sign in to your library to continue."}, status_code=401, headers={"Cache-Control": "no-store"})
+        response = await call_next(request)
+        if hosted():
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Referrer-Policy"] = "same-origin"
+            if request.url.path.startswith("/api/"):
+                response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/api/library/config")
+    def config(request: Request):
+        return JSONResponse({"hosted": hosted(), "authenticated": authenticated(request)}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/login")
+    def login_page():
+        return _login() if hosted() else RedirectResponse("/")
+
+    @app.post("/login")
+    def login(request: Request, password: str = Form(max_length=256)):
+        if not hosted():
+            return RedirectResponse("/", status_code=303)
+        peer = request.client.host if request.client else "unknown"
+        now = time.time()
+        with _lock:
+            for key in list(_attempts):
+                if _attempts[key][1] < now - 900:
+                    del _attempts[key]
+            count, started = _attempts.get(peer, (0, now))
+            if count >= 10 or len(_attempts) > 10000:
+                return _login("Too many attempts. Please try again in 15 minutes.", 429)
+            actual = hashlib.sha256(password.encode()).digest()
+            expected = hashlib.sha256(os.environ["CHESSLEAF_PASSWORD"].encode()).digest()
+            if not hmac.compare_digest(actual, expected):
+                _attempts[peer] = (count + 1, started)
+                return _login("That password did not match. Please try again.", 401)
+            _attempts.pop(peer, None)
+        expires = str(int(now + LIFETIME))
+        response = RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"})
+        response.set_cookie(COOKIE, expires + "." + _signature(expires), max_age=LIFETIME, secure=True, httponly=True, samesite="strict", path="/")
+        return response
+
+    @app.post("/logout")
+    def logout():
+        response = RedirectResponse("/login", status_code=303, headers={"Cache-Control": "no-store"})
+        response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict", path="/")
+        return response

@@ -9,6 +9,7 @@ import {
 } from "./ai";
 import "./settings.css";
 import { InstallChessleaf } from "./PwaControls";
+import { isHostedLibrary } from "./hosting";
 
 type Login = {
   loginId: string;
@@ -53,7 +54,7 @@ export function Settings({
     alive.current = true;
     const previous = document.activeElement as HTMLElement | null;
     close.current?.focus();
-    if (isLocalDesktop() || storedSession()) {
+    if (isLocalDesktop() || isHostedLibrary() || storedSession()) {
       setBusy(true);
       refresh()
         .catch((e) => setError(e.message))
@@ -129,6 +130,18 @@ export function Settings({
           </button>
         </header>
         <InstallChessleaf />
+        {isHostedLibrary() && (
+          <section className="settings-section">
+            <p>
+              Your books, saved analysis and reading place are shared with
+              devices signed in to this library. Reopen a book to pick up saved
+              changes.
+            </p>
+            <form action="/logout" method="post">
+              <button type="submit">Sign out of library</button>
+            </form>
+          </section>
+        )}
         {error && (
           <p className="settings-error" role="alert">
             {error}
@@ -139,7 +152,7 @@ export function Settings({
             {notice}
           </p>
         )}
-        {!isLocalDesktop() && (
+        {!isLocalDesktop() && !isHostedLibrary() && (
           <section className="settings-section">
             <h3>Connect this device</h3>
             <p>

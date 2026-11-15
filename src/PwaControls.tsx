@@ -75,8 +75,9 @@ export function LibraryConnection() {
       <img src="/leaf.svg" width="48" height="48" alt="" />
       <h1>Chessleaf can't reach your library.</h1>
       <p>
-        Check that Chessleaf is running on your computer and that you're on the
-        same network.
+        Check your internet connection and retry. A hosted library may take a
+        minute to wake up. For a local library, keep Chessleaf running on your
+        computer on the same network.
       </p>
       <button
         type="button"

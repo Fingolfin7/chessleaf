@@ -20,6 +20,7 @@ from .passage_review import ChoiceError, cross_check, review_local, review_model
 from .position_repair import local_passage, model_passage, suggest_repairs
 from .selection import crop_selection
 from .textlayer import words_in
+from .store import write_json
 
 _LOCK = threading.RLock()
 
@@ -63,13 +64,7 @@ def public(link: dict) -> dict:
 
 
 def _write_json(path: Path, data):
-    temporary = path.with_name(path.name + "." + secrets.token_hex(8) + ".tmp")
-    try:
-        with temporary.open("w", encoding="utf-8") as stream:
-            json.dump(data, stream, ensure_ascii=False)
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    write_json(path, data)
 
 
 def create_passage_router(data_dir: Path, book_directory: Callable, process_page: Callable,

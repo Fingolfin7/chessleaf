@@ -1,3 +1,4 @@
+import { isHostedLibrary } from "./hosting";
 export type AIProvider = "local" | "api" | "codex";
 export type AISettings = {
   provider: AIProvider;
@@ -61,7 +62,7 @@ let bootstrap: Promise<string> | null = null;
 export async function ensureSession(): Promise<string> {
   const existing = storedSession();
   if (existing) return existing;
-  if (!isLocalDesktop())
+  if (!isLocalDesktop() && !isHostedLibrary())
     throw new Error(
       "Pair this device in Settings before using a model. Local reading remains available.",
     );

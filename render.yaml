@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: chessleaf
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: fable/next-work
+    healthCheckPath: /api/health
+    envVars:
+      - key: CHESSLEAF_HOSTED
+        value: "1"
+      - key: CHESSLEAF_DATA_DIR
+        value: /tmp/chessleaf
+      - key: CHESSLEAF_ART_SCAN_LIMIT
+        value: "24"
+      - key: DATABASE_URL
+        sync: false
+      - key: CHESSLEAF_PASSWORD
+        generateValue: true
+      - key: CHESSLEAF_ENCRYPTION_KEY
+        sync: false
+      - key: AWS_STORAGE_BUCKET_NAME
+        sync: false
+      - key: AWS_S3_REGION_NAME
+        value: eu-north-1
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false

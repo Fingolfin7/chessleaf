@@ -193,6 +193,9 @@ def create_diagram_router(book_directory: Callable, process_page: Callable, page
                               directory / "assets", f"{diagram_id}-c{secrets.token_hex(3)}")
             # A position the reader confirmed is the best source of book artwork.
             remember_artwork(directory, [art])
+            from .cloud import persist_file
+            for name in {art["backgroundUrl"], art["originalUrl"], *art["sprites"].values()}:
+                persist_file(directory / "assets" / name)
             saved["art"] = {"backgroundUrl": art["backgroundUrl"], "sprites": art["sprites"]}
         saved["updated"] = time.time()
         update_json(directory / "corrections.json", {}, lambda data: {**data, diagram_id: saved})

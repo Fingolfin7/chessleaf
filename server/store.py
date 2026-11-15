@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import threading
 import time
+from .cloud import persist_record
 
 _LOCK = threading.RLock()
 
@@ -25,8 +26,10 @@ def write_json(path: Path, data) -> None:
     temporary = path.with_name(path.name + "." + secrets.token_hex(8) + ".tmp")
     with _LOCK:
         try:
+            raw = json.dumps(data, ensure_ascii=False)
+            persist_record(path, raw.encode("utf-8"))
             with temporary.open("w", encoding="utf-8") as stream:
-                json.dump(data, stream, ensure_ascii=False)
+                stream.write(raw)
             for attempt in range(6):
                 try:
                     os.replace(temporary, path)

@@ -64,6 +64,8 @@ self.addEventListener("fetch", (event) => {
   // This guard precedes ALL caching, including worker/WASM detection.
   if (
     url.origin !== self.location.origin ||
+    url.pathname === "/login" ||
+    url.pathname === "/logout" ||
     url.pathname === "/api" ||
     url.pathname.startsWith("/api/") ||
     request.method !== "GET"

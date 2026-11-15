@@ -28,15 +28,20 @@ from .recognition import detect_boards, page_scale, recover_art
 from .store import read_json, update_json, write_json
 from .static import ReaderStaticFiles
 from .textlayer import read_layer
+from . import cloud
+from .hosting import install_hosting
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=Path(os.environ.get("CHESSLEAF_DATA_DIR",str(ROOT/".chessleaf")))
 DATA.mkdir(parents=True,exist_ok=True)
+cloud.configure(DATA)
 MAX_UPLOAD=100*1024*1024
 SUPPORTED={".pdf",".epub",".mobi"}
 app=FastAPI(title="Chessleaf", docs_url="/api/docs")
+install_hosting(app)
 _locks:dict[str,threading.Lock]={}
 _guard=threading.Lock()
+_render_lock=threading.Semaphore(1 if cloud.hosted() else 4)
 _scans:dict[str,threading.Thread]={}
 PIECES=[colour+piece for colour in "wb" for piece in "KQRBNP"]
 # Diagrams sampled before deciding how a book prints White and Black.
@@ -74,10 +79,11 @@ def register(path:Path, original_name:str|None=None, demo=False, uploaded=False)
     directory.mkdir(exist_ok=True)
     source=path.resolve()
     previous=read_json(directory/"book.json",{}).get("source")
-    if uploaded and previous and Path(previous).is_file() and Path(previous)!=source:
+    if uploaded and previous and cloud.restore_file(Path(previous)) and Path(previous)!=source:
         # The same book was opened before; keep one copy on disk.
         path.unlink(missing_ok=True)
         source=Path(previous)
+    if uploaded: cloud.persist_file(source)
     record={**metadata,"source":str(source),"opened":time.time()}
     write_json(directory/"book.json",record)
     scan_artwork(book_id)
@@ -91,7 +97,9 @@ def health(): return {"status":"ok","app":"Chessleaf"}
 @app.get("/api/book")
 def demo_book():
     source=os.environ.get("CHESSLEAF_DEMO_BOOK")
-    if not source: return None
+    if not source:
+        books=list_books()["books"] if cloud.hosted() else []
+        return books[0] if books else None
     path=Path(source)
     if not path.is_file(): raise HTTPException(404,"The configured demo book is unavailable. Open a book to begin.")
     return register(path,demo=True)
@@ -129,7 +137,9 @@ def list_books():
     for record_path in DATA.glob("*/book.json"):
         record=read_json(record_path,None)
         if not isinstance(record,dict) or not re.fullmatch(r"[a-f0-9]{20}",str(record.get("id",""))): continue
-        if not Path(record.get("source","")).is_file(): continue
+        if not cloud.hosted() and not Path(record.get("source","")).is_file(): continue
+        progress=read_json(record_path.parent/"progress.json",{})
+        if "page" in progress: record["initialPage"]=progress["page"]
         books.append({key:value for key,value in record.items() if key!="source"})
     books.sort(key=lambda book:book.get("opened",0),reverse=True)
     return {"books":books}
@@ -139,8 +149,24 @@ def list_books():
 def book_metadata(book_id:str):
     path=book_directory(book_id)/"book.json"
     record=update_json(path,{},lambda data:{**data,"opened":time.time()})
+    progress=read_json(path.parent/"progress.json",{})
+    if "page" in progress: record["initialPage"]=progress["page"]
     scan_artwork(book_id)
     return {key:value for key,value in record.items() if key!="source"}
+
+
+class ReadingProgress(BaseModel):
+    page:int=Field(ge=0,le=10000)
+
+
+@app.put("/api/books/{book_id}/progress")
+def save_progress(book_id:str,body:ReadingProgress):
+    directory=book_directory(book_id)
+    record=read_json(directory/"book.json",{})
+    if body.page>=record["pageCount"]: raise HTTPException(400,"Page not found")
+    progress={"page":body.page,"updated":time.time()}
+    write_json(directory/"progress.json",progress)
+    return progress
 
 
 def book_artwork(directory:Path)->dict:
@@ -183,6 +209,7 @@ def scan_artwork(book_id:str,limit:int=80):
     and that a font the tile model misreads is recognised from its own glyphs.
     """
     directory=DATA/book_id
+    limit=min(limit,int(os.environ.get("CHESSLEAF_ART_SCAN_LIMIT","80")))
     if os.environ.get("CHESSLEAF_ART_SCAN")=="0": return
     with _guard:
         running=_scans.get(book_id)
@@ -251,7 +278,7 @@ def process_page(book_id:str,index:int,samples:list|None=None):
     assets.mkdir(exist_ok=True)
     cached=directory/f"page-{index}-v4.json"
     with _guard: lock=_locks.setdefault(f"{book_id}:{index}",threading.Lock())
-    with lock:
+    with lock, _render_lock:
         generation,model=book_glyphs(directory)
         if cached.exists() and samples is None:
             page=json.loads(cached.read_text(encoding="utf-8"))
@@ -259,6 +286,8 @@ def process_page(book_id:str,index:int,samples:list|None=None):
             if page.get("glyphs",0)==generation: return page
         detected=unread=None; diagnostics={}
         try:
+            if not cloud.restore_file(Path(record["source"])):
+                raise HTTPException(404,"The original book is unavailable. Please upload it again.")
             with pymupdf.open(record["source"]) as document:
                 if document.is_reflowable: document.layout(width=672,height=1032,fontsize=13)
                 page=document[index]
@@ -366,6 +395,7 @@ def asset(book_id:str,filename:str):
     directory=book_directory(book_id)
     if not re.fullmatch(r"[a-zA-Z0-9_-]+\.png",filename): raise HTTPException(404,"Image not found")
     path=directory/"assets"/filename
+    cloud.restore_file(path)
     if not path.is_file(): raise HTTPException(404,"Image not found")
     return FileResponse(path,media_type="image/png",headers={"Cache-Control":"private, max-age=86400"})
 

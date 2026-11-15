@@ -1,0 +1,16 @@
+.git
+node_modules
+.venv
+.chessleaf
+dist
+tmp
+test-results
+playwright-report
+__pycache__
+.pytest_cache
+*.pdf
+*.epub
+*.mobi
+.env
+.env.*
+*.tsbuildinfo

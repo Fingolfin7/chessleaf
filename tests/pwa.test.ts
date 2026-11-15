@@ -177,7 +177,7 @@ test("API stays on the network, cached shell explains offline and retries", asyn
   ).toBeVisible();
   await expect(
     page.getByText(
-      "Check that Chessleaf is running on your computer and that you're on the same network.",
+      /Check your internet connection and retry/,
     ),
   ).toBeVisible();
   await expect(

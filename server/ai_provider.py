@@ -24,6 +24,7 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
+from .cloud import hosted, persist_record
 
 CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 ISSUER = "https://auth.openai.com"
@@ -58,6 +59,7 @@ def _private_directory(data_dir: Path) -> Path:
 
 
 def _write_private(path: Path, value: bytes) -> None:
+    persist_record(path, value)
     temporary = path.with_name(path.name + "." + secrets.token_hex(8) + ".tmp")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
@@ -103,6 +105,9 @@ def _dpapi(value: bytes, decrypt: bool = False) -> bytes:
 
 
 def _fernet(directory: Path) -> Fernet:
+    if hosted():
+        # The hosted key stays in Render secrets, separate from DB ciphertext.
+        return Fernet(os.environ["CHESSLEAF_ENCRYPTION_KEY"].encode())
     key_path = directory / "key"
     try:
         fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -476,7 +481,9 @@ def create_ai_router(data_dir: Path) -> APIRouter:
     @router.get("/session")
     def session(request: Request, response: Response):
         # Check peer AND Host: trusting only a loopback peer permits DNS rebinding.
-        if not request.client or not _is_loopback(request.client.host) or not _is_loopback(request.url.hostname) or not _same_origin(request):
+        owner = hosted() and getattr(request.state, "library_authenticated", False)
+        loopback = request.client and _is_loopback(request.client.host) and _is_loopback(request.url.hostname)
+        if not (owner or loopback) or not _same_origin(request):
             raise HTTPException(403, "Pair this browser using the code shown on your laptop.")
         response.headers["Cache-Control"] = "no-store"
         try: return {"sessionToken": _session_token(data_dir)}

@@ -41,6 +41,7 @@ import { useEngine } from "./useEngine";
 import { EnginePanel, EvaluationBar } from "./EnginePanel";
 import { registerPwa } from "./pwa";
 import { LibraryConnection } from "./PwaControls";
+import { initializeHosting, isHostedLibrary } from "./hosting";
 
 capturePairingFragment();
 registerPwa();
@@ -120,7 +121,6 @@ function App() {
   useEffect(refreshLibrary, [book?.id]);
   async function reopen(choice: LibraryBook) {
     setLibraryOpen(false);
-    if (choice.id === book?.id) return;
     try {
       openBook(await request<Book>(`/api/books/${choice.id}`));
     } catch (e) {
@@ -194,7 +194,8 @@ function App() {
     setBook(next);
     let saved = Number(localStorage.getItem(`chessleaf:${next.id}`));
     setIndex(
-      localStorage.getItem(`chessleaf:${next.id}`) !== null &&
+      !isHostedLibrary() &&
+        localStorage.getItem(`chessleaf:${next.id}`) !== null &&
         saved >= 0 &&
         saved < next.pageCount
         ? saved
@@ -335,6 +336,17 @@ function App() {
         setAnalysis(analysisSaves.merge(book.id, index, initial));
         setPage(p);
         localStorage.setItem(`chessleaf:${book.id}`, String(index));
+        if (isHostedLibrary()) {
+          void request(`/api/books/${book.id}/progress`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ page: index }),
+          }).catch(() =>
+            setNotice(
+              "Your place is saved on this device. Reopen this page online to sync it.",
+            ),
+          );
+        }
       })
       .catch((e) => {
         if (e.name !== "AbortError") setError(e.message);
@@ -503,7 +515,7 @@ function App() {
   }
   function newPassage() {
     if (!active) return;
-    if (isLocalDesktop() || storedSession())
+    if (isLocalDesktop() || isHostedLibrary() || storedSession())
       sessionRequest<AISettings>("/api/ai/settings")
         .then(setSettings)
         .catch(() => {});
@@ -530,7 +542,7 @@ function App() {
     if (!book || passageReview(link) === "unmatched") return;
     const diagram = page!.boards.find((item) => item.id === link.diagramId)!;
     const needsReview = passageReview(link) === "position_changed";
-    if (isLocalDesktop() || storedSession())
+    if (isLocalDesktop() || isHostedLibrary() || storedSession())
       sessionRequest<AISettings>("/api/ai/settings")
         .then(setSettings)
         .catch(() => {});
@@ -1271,9 +1283,11 @@ function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(
-  <>
-    <App />
-    <LibraryConnection />
-  </>,
+void initializeHosting().then(() =>
+  createRoot(document.getElementById("root")!).render(
+    <>
+      <App />
+      <LibraryConnection />
+    </>,
+  ),
 );
