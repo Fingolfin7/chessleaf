@@ -15,7 +15,7 @@ from PIL import Image
 
 import server.app as reader
 from server.diagram_ids import identify_diagrams
-from server.recognition import (facing, find_boards, grid_quality, pattern_candidates, position_fen,
+from server.recognition import (facing, find_boards, grid_quality, pattern_candidates, position_fen, stretched_boards,
                                 refine_grid, uncertain_squares)
 
 client = TestClient(reader.app)
@@ -90,6 +90,31 @@ def test_orientation_and_uncertain_square_names():
     confidences = np.ones(64); confidences[0] = .2; confidences[63] = .3
     assert uncertain_squares(confidences) == ["a1", "h8"]
     assert uncertain_squares(confidences, "black") == ["h8", "a1"]
+
+
+def test_black_side_diagrams_are_recognised_without_flipping_pawn_races():
+    def grid(**squares):
+        return np.array([list(row) for row in rows(**squares)])
+    # A middlegame printed from Black's side: only the kings and two pawns each are at home.
+    seen_from_black = grid(g1="K", b8="k", g2="P", h2="P", e4="P", a7="p", b7="p", d5="p", d1="R", d8="r")[::-1, ::-1]
+    assert facing(seen_from_black) == "black"
+    # Both sides about to promote, kings in the middle: no reason to turn the board.
+    race = grid(e5="K", e3="k", a7="P", b7="P", g2="p", h2="p")
+    assert facing(race) == "white"
+    assert facing(grid(e1="K", a2="P", a7="p")) == "white"
+
+
+def test_stretched_diagram_images_are_found_in_page_coordinates():
+    square = board_image(border=False)
+    tall = cv2.resize(square, (square.shape[1], round(square.shape[0] * 1.32)), interpolation=cv2.INTER_AREA)
+    assert not find_boards(tall)
+    found = stretched_boards(tall, 1 / 1.32, [])
+    assert len(found) == 1
+    x, y, w, h = found[0][0]
+    assert abs(x - 40) <= 2 and abs(w - 320) <= 3
+    assert abs(y - 40 * 1.32) <= 3 and abs(h - 320 * 1.32) <= 5
+    # A board already found the ordinary way is not reported twice.
+    assert not stretched_boards(square, 1.0, find_boards(square))
 
 
 def test_unread_diagram_is_shown_then_corrected_and_restored(book):

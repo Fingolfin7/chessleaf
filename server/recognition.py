@@ -206,6 +206,14 @@ def grid_quality(gray: np.ndarray, rect: tuple[int, int, int, int], integral: np
     if spread < 1e-6:
         return 0.0, contrast
     correlation = float(((values - values.mean()) * np.where(_PARITY == 0, 1, -1)).mean() / spread)
+    # Every rank and file of a real board alternates. A rectangle that takes
+    # in the foot of one diagram, the caption, and the head of the next has
+    # plain paper across its middle, however regular the rest looks. One weak
+    # line is allowed: a frame or a slightly loose edge can flatten it.
+    signed = (values - values.mean()) * np.where(_PARITY == 0, 1, -1)
+    lines = np.sort(np.concatenate([signed.mean(axis=0), signed.mean(axis=1)]))
+    if contrast > 0 and lines[1] * 2 < contrast * .1:
+        return min(correlation, 0.0), contrast
     return correlation, contrast
 
 
@@ -309,13 +317,18 @@ def _read_position(gray: np.ndarray, rect, alternates):
 def facing(labels: np.ndarray) -> str:
     """Guess which side is at the bottom from the pawns and kings.
 
-    Diagrams are assumed to show White at the bottom unless the position
-    only makes sense the other way round.
+    Pawns near their own back rank and a king at home each count as evidence.
+    Diagrams are taken to show White at the bottom unless that evidence
+    clearly says otherwise: a king must be at home the other way round, and
+    pawns racing to promote at both ends are not enough on their own.
     """
-    rows={piece:[8-r for r in range(8) for c in range(8) if labels[r,c]==piece] for piece in "PpKk"}
-    if len(rows["P"])<3 or len(rows["p"])<3 or not rows["K"] or not rows["k"]: return "white"
-    if rows["K"][0]>=6 and rows["k"][0]<=3 and max(rows["p"])<=4 and min(rows["P"])>=5: return "black"
-    return "white"
+    ranks={piece:[8-r for r in range(8) for c in range(8) if labels[r,c]==piece] for piece in "PpKk"}
+    if len(ranks["K"])!=1 or len(ranks["k"])!=1: return "white"
+    white,black,king,other=ranks["P"],ranks["p"],ranks["K"][0],ranks["k"][0]
+    if king<=2 or other>=7 or not (king>=7 or other<=2): return "white"
+    usual=sum(rank<=3 for rank in white)+sum(rank>=6 for rank in black)
+    reversed_=sum(rank>=6 for rank in white)+sum(rank<=3 for rank in black)+(king>=7)+(other<=2)
+    return "black" if reversed_-usual>=5 else "white"
 
 
 def uncertain_squares(confidences: np.ndarray, orientation: str="white", limit: float=.7) -> list[str]:
@@ -333,18 +346,40 @@ def position_fen(labels: np.ndarray, orientation: str="white", turn: str="w") ->
     return labels_to_fen(labels[::-1,::-1] if orientation=="black" else labels,turn)
 
 
-def detect_boards(rgb: np.ndarray, diagnostics: dict | None = None, glyphs: dict | None = None, detail=None):
+def stretched_boards(gray: np.ndarray, factor: float, found: list) -> list:
+    """Boards that are square only once the page's height is scaled by ``factor``.
+
+    Some books place a square diagram image in a taller or wider box. The
+    rectangles returned are in page coordinates, so they are not square.
+    """
+    height,width=gray.shape
+    squashed=cv2.resize(gray,(width,max(8,round(height*factor))),interpolation=cv2.INTER_AREA)
+    def back(rect):
+        x,y,w,h=rect
+        return (x,round(y/factor),w,round(h/factor))
+    extra=[]
+    for rect,alternates,correlation in find_boards(squashed):
+        rect=back(rect)
+        if all(_overlap(rect,other[0])<.3 for other in [*found,*extra]):
+            extra.append((rect,[back(other) for other in alternates],correlation))
+    return extra
+
+
+def detect_boards(rgb: np.ndarray, diagnostics: dict | None = None, glyphs: dict | None = None, detail=None,
+                  stretches: tuple[float, ...] = ()):
     """Read every diagram on a rendered page.
 
     ``glyphs`` is what the book has taught about its own printing, if anything
     yet. ``detail`` returns a sharper grayscale crop of a page rectangle when
-    the source holds more than the page render shows. Each result carries its
-    squares (``tiles``) and the tile model's own reading (``read``) so the
-    caller can learn from them.
+    the source holds more than the page render shows. ``stretches`` lists
+    height scalings under which stretched diagram images become square. Each
+    result carries its squares (``tiles``) and the tile model's own reading
+    (``read``) so the caller can learn from them.
     """
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     result=[]
     candidates=find_boards(gray)
+    for factor in stretches: candidates+=stretched_boards(gray,factor,candidates)
     if diagnostics is not None: diagnostics.update(candidateCount=len(candidates),unread=[])
     for box,alternates,correlation in candidates:
         read=_read_position(gray,box,alternates)

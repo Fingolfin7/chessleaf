@@ -39,7 +39,7 @@ _guard=threading.Lock()
 _scans:dict[str,threading.Thread]={}
 PIECES=[colour+piece for colour in "wb" for piece in "KQRBNP"]
 # Diagrams sampled before deciding how a book prints White and Black.
-GLYPH_BOARDS=40
+GLYPH_BOARDS=32
 _glyphs:dict[str,tuple[int,dict]]={}
 log=logging.getLogger(__name__)
 
@@ -276,8 +276,15 @@ def process_page(book_id:str,index:int,samples:list|None=None):
                     clip=pymupdf.Rect(left+x/scale,top+y/scale,left+(x+w)/scale,top+(y+h)/scale)
                     sharp=page.get_pixmap(matrix=pymupdf.Matrix(scale*zoom,scale*zoom),clip=clip,colorspace=pymupdf.csGRAY,alpha=False)
                     return np.frombuffer(sharp.samples,np.uint8).reshape(sharp.height,sharp.width)
+                # A square picture placed in a box of another shape is a stretched diagram.
+                stretches=set()
+                for picture in page.get_image_info():
+                    left,top,right,bottom=picture["bbox"]
+                    if min(right-left,bottom-top)<60 or not picture["width"] or not picture["height"]: continue
+                    factor=((right-left)/(bottom-top))/(picture["width"]/picture["height"])
+                    if .5<factor<2 and abs(factor-1)>.06: stretches.add(round(factor,2))
                 try:
-                    detected=detect_boards(rgb,diagnostics,model,detail)
+                    detected=detect_boards(rgb,diagnostics,model,detail,tuple(sorted(stretches)[:3]))
                     unread=diagnostics.get("unread",[])
                 except Exception:
                     # A missing model must never prevent opening/reading the book.
