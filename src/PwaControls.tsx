@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { canInstall, install, isInstalled, isIosSafari } from "./pwa";
+import { OfflineReader } from "./OfflineReader";
 import "./pwa.css";
 
 export function InstallChessleaf() {
@@ -27,9 +28,13 @@ export function InstallChessleaf() {
   return null;
 }
 
-export function LibraryConnection() {
+export function LibraryConnection({
+  initialOffline,
+}: {
+  initialOffline: boolean;
+}) {
   const [offline, setOffline] = useState(
-    import.meta.env.PROD && !navigator.onLine,
+    import.meta.env.PROD && (initialOffline || !navigator.onLine),
   );
   const [checking, setChecking] = useState(false);
   useEffect(() => {
@@ -70,35 +75,38 @@ export function LibraryConnection() {
     document.body.classList.toggle("library-offline", offline);
   }, [offline]);
   if (!offline) return null;
+  const reconnect = async () => {
+    setChecking(true);
+    try {
+      const response = await fetch("/api/health", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (response.ok) location.reload();
+    } catch {
+      /* The downloaded reader stays available if the library is unreachable. */
+    } finally {
+      setChecking(false);
+    }
+  };
   return (
-    <main className="library-unreachable" role="alert">
-      <img src="/leaf.svg" width="48" height="48" alt="" />
-      <h1>Chessleaf can't reach your library.</h1>
-      <p>
-        Check your internet connection and retry. A hosted library may take a
-        minute to wake up. For a local library, keep Chessleaf running on your
-        computer on the same network.
-      </p>
-      <button
-        type="button"
-        disabled={checking}
-        onClick={async () => {
-          setChecking(true);
-          try {
-            const response = await fetch("/api/health", {
-              cache: "no-store",
-              signal: AbortSignal.timeout(5000),
-            });
-            if (response.ok) location.reload();
-          } catch {
-            /* Keep the explanation visible until the library is reachable. */
-          } finally {
-            setChecking(false);
-          }
-        }}
-      >
-        {checking ? "Checking…" : "Retry"}
-      </button>
-    </main>
+    <OfflineReader
+      checking={checking}
+      onReconnect={reconnect}
+      fallback={
+        <main className="library-unreachable" role="alert">
+          <img src="/leaf.svg" width="48" height="48" alt="" />
+          <h1>Chessleaf can't reach your library.</h1>
+          <p>
+            Check your internet connection and retry. A hosted library may take
+            a minute to wake up. For a local library, keep Chessleaf running on
+            your computer on the same network.
+          </p>
+          <button type="button" disabled={checking} onClick={reconnect}>
+            {checking ? "Checking…" : "Retry"}
+          </button>
+        </main>
+      }
+    />
   );
 }

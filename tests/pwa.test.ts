@@ -176,9 +176,7 @@ test("API stays on the network, cached shell explains offline and retries", asyn
     page.getByRole("heading", { name: "Chessleaf can't reach your library." }),
   ).toBeVisible();
   await expect(
-    page.getByText(
-      /Check your internet connection and retry/,
-    ),
+    page.getByText(/Check your internet connection and retry/),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Retry", exact: true }),
@@ -187,6 +185,119 @@ test("API stays on the network, cached shell explains offline and retries", asyn
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(
     page.getByRole("link", { name: "Chessleaf home" }),
+  ).toBeVisible();
+});
+
+test("a downloaded range opens cold offline with its playable diagrams", async ({
+  page,
+  context,
+}) => {
+  const book = {
+    id: "offline-study",
+    title: "An original offline study",
+    pageCount: 13,
+  };
+  const prefix = `/api/books/${book.id}`;
+  let failedImage = -1;
+  const image =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="640"><rect width="480" height="640" fill="#e3ecec"/></svg>';
+  await context.route(/\/api\/books?(?:\/|$)/, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/books")
+      return route.fulfill({ json: { books: [book] } });
+    if (path === "/api/book" || path === prefix)
+      return route.fulfill({ json: book });
+    const match = path.match(/\/pages\/(\d+)(\/image)?$/);
+    if (match?.[2] && Number(match[1]) === failedImage)
+      return route.fulfill({ status: 503 });
+    if (match?.[2] || path.includes("/assets/"))
+      return route.fulfill({ contentType: "image/svg+xml", body: image });
+    if (match)
+      return route.fulfill({
+        json: {
+          width: 480,
+          height: 640,
+          imageUrl: `${prefix}/pages/${match[1]}/image`,
+          boards: [
+            {
+              id: "printed-board",
+              rect: [60, 100, 360, 360],
+              fen: "4k3/8/8/8/8/3p4/4P3/4K3 w - - 0 1",
+              originalUrl: `${prefix}/assets/original.png`,
+              backgroundUrl: `${prefix}/assets/background.png`,
+              sprites: Object.fromEntries(
+                ["wK", "wP", "bK", "bP"].map((key) => [
+                  key,
+                  `${prefix}/assets/${key}.png`,
+                ]),
+              ),
+            },
+          ],
+        },
+      });
+    if (path.endsWith("/lines")) return route.fulfill({ json: { links: [] } });
+    if (path.endsWith("/artwork"))
+      return route.fulfill({ json: { scanning: true } });
+    return route.fulfill({ json: {} });
+  });
+  await controlled(page);
+  await page.getByRole("button", { name: "Next page" }).click();
+  await page.getByRole("button", { name: "Download pages 2–11" }).click();
+  await expect(page.getByText("Saved offline: pages 2–11")).toBeVisible();
+
+  // An interrupted replacement leaves the previous range intact.
+  failedImage = 11;
+  await page.getByRole("button", { name: "Next page" }).click();
+  await page.getByRole("button", { name: "Download pages 3–12" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Couldn't download the images for page 12",
+  );
+  await expect(page.getByText("Saved offline: pages 2–11")).toBeVisible();
+
+  await page.close();
+  await context.unrouteAll({ behavior: "wait" });
+  await context.setOffline(true);
+  const offline = await context.newPage();
+  await offline.goto("/");
+  await expect(
+    offline.getByRole("heading", { name: book.title }),
+  ).toBeVisible();
+  await expect(offline.getByLabel("Page number")).toHaveValue("2");
+  await expect(
+    offline.getByRole("button", { name: "Previous page" }),
+  ).toBeDisabled();
+  const pageImage = offline.getByRole("img", {
+    name: `Page 2 of ${book.title}`,
+  });
+  await expect
+    .poll(() =>
+      pageImage.evaluate((image: HTMLImageElement) => image.naturalWidth),
+    )
+    .toBe(480);
+  await offline.getByRole("button", { name: "Explore diagram 1" }).click();
+  await offline.getByRole("gridcell", { name: "e2 white pawn" }).click();
+  await offline.getByRole("gridcell", { name: /^e4 / }).click();
+  await expect(
+    offline.getByRole("gridcell", { name: "e4 white pawn" }),
+  ).toBeVisible();
+  await offline.getByRole("button", { name: "Undo" }).click();
+  await expect(
+    offline.getByRole("gridcell", { name: "e2 white pawn" }),
+  ).toBeVisible();
+  await offline.getByRole("button", { name: "Return to page" }).click();
+  await offline.getByRole("button", { name: "Next page" }).click();
+  await expect(
+    offline.getByRole("img", { name: `Page 3 of ${book.title}` }),
+  ).toBeVisible();
+  await offline.reload();
+  await expect(
+    offline.getByRole("img", { name: `Page 3 of ${book.title}` }),
+  ).toBeVisible();
+  await offline.getByRole("button", { name: "Remove download" }).click();
+  await expect(
+    offline.getByRole("heading", {
+      name: "Chessleaf can't reach your library.",
+    }),
   ).toBeVisible();
 });
 

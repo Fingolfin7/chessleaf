@@ -63,7 +63,9 @@ Sign in with a username or email and password. Google and GitHub sign-in are als
 
 Books, confirmed passages, corrections, analysis, and reading position are saved on the server. Reopen a book through **Your books**, or reload the app, to load the latest saved work. The reading place advances after a page finishes loading. This supports moving between devices; simultaneous edits to the same analysis use the last save, rather than merging competing branches automatically.
 
-The PWA caches its interface and Stockfish after first use. **Books and pages still need the library online.** Render’s free service sleeps when idle and can take about a minute to wake; generated recognition caches are rebuilt after a restart. Neon and Render can use free plans; S3 has usage-based storage and request charges.
+The PWA caches its interface and Stockfish after first use. While reading online, choose **Download pages** to save up to ten pages starting at the current page. Open Chessleaf offline to read the downloaded pages and play their recognized diagrams. Moves made in the downloaded reader are temporary, and its reading place is saved on this device. Downloading another range in the same book replaces that book's previous download. **Remove download** frees the device copy. Hosted downloads open under the browser's last signed-in account and are hidden after sign-out.
+
+Render’s free service sleeps when idle and can take about a minute to wake. Generated recognition caches are rebuilt after a restart. Neon and Render can use free plans. S3 has usage-based storage and request charges.
 
 Deployment configuration and recovery details are in [the hosting guide](docs/hosting.md). GitHub Pages alone cannot run the Python rendering and recognition backend.
 
@@ -80,7 +82,7 @@ Provider credentials are encrypted on the server and are never placed in browser
 - Coarse scans, unusual piece fonts, board orientation, and the side to move can be misread. Correct the position before relying on analysis.
 - Castling and en passant rights are not inferred from print. Repair suggestions and automatic variation starts need review.
 - Passage linking starts with your selection. Fully automatic association across an entire book remains research work.
-- Reading, uploads, and server recognition require a reachable library. Offline book reading is not implemented.
+- Uploads, diagram corrections, passage linking, and analysis saves require a reachable library.
 - Desktop Chrome and phone emulation are covered; physical-phone and Safari behavior still need broader testing.
 
 ## Develop and verify

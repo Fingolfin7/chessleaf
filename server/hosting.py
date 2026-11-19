@@ -18,6 +18,7 @@ from .library_context import library_root
 from starlette.concurrency import run_in_threadpool
 
 COOKIE = "__Host-chessleaf"
+OFFLINE_LIBRARY_COOKIE = "chessleaf-offline-library"
 LIFETIME = 30 * 86400
 _attempts = {}
 _lock = threading.Lock()
@@ -100,16 +101,31 @@ def install_hosting(app, root=None):
                 response.headers["Cache-Control"] = "no-store"
             if request.url.path.startswith("/api/accounts/"):
                 response.headers["X-Frame-Options"] = "DENY"
+                # A replaced or expired login must not leave the previous
+                # account selected on a later offline launch.
+                session_prefix = accounts.cookie_name() + "="
+                if any(header.startswith(session_prefix) for header in response.headers.getlist("set-cookie")):
+                    response.delete_cookie(OFFLINE_LIBRARY_COOKIE, secure=hosted())
         return response
 
     @app.get("/api/library/config")
     def config(request: Request):
         value = {"hosted": hosted() or accounts.enabled(), "authenticated": getattr(request.state, "library_authenticated", False)}
+        library = "shared" if value["hosted"] else "local"
         if accounts.enabled():
             user = getattr(request.state, "user", None)
             from . import cloud
             value.update({"accounts": True, "user": user, "legacyOwner": bool(user and cloud.legacy_claimed_by(user["id"]))})
-        return JSONResponse(value, headers={"Cache-Control": "no-store"})
+            if user:
+                library = "account-" + user["id"]
+        response = JSONResponse(value, headers={"Cache-Control": "no-store"})
+        # This cookie selects an on-device download library. It is never used
+        # to authorize API access and contains no session credential.
+        if value["hosted"] and not value["authenticated"]:
+            response.delete_cookie(OFFLINE_LIBRARY_COOKIE, secure=hosted())
+        elif request.cookies.get(OFFLINE_LIBRARY_COOKIE) != library or library == "local":
+            response.set_cookie(OFFLINE_LIBRARY_COOKIE, library, max_age=LIFETIME, secure=hosted())
+        return response
 
     @app.get("/login")
     def login_page():
@@ -141,6 +157,7 @@ def install_hosting(app, root=None):
         expires = str(int(now + LIFETIME))
         response = RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"})
         response.set_cookie(COOKIE, expires + "." + _signature(expires), max_age=LIFETIME, secure=True, httponly=True, samesite="strict", path="/")
+        response.delete_cookie(OFFLINE_LIBRARY_COOKIE, secure=True)
         return response
 
     @app.post("/logout")
@@ -149,7 +166,9 @@ def install_hosting(app, root=None):
             await run_in_threadpool(accounts.sign_out, request.cookies.get(accounts.cookie_name(), ""))
             response = RedirectResponse("/api/accounts/login/", status_code=303, headers={"Cache-Control": "no-store"})
             response.delete_cookie(accounts.cookie_name(), secure=hosted(), httponly=True, samesite="lax", path="/")
+            response.delete_cookie(OFFLINE_LIBRARY_COOKIE, secure=hosted())
             return response
         response = RedirectResponse("/login", status_code=303, headers={"Cache-Control": "no-store"})
         response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict", path="/")
+        response.delete_cookie(OFFLINE_LIBRARY_COOKIE, secure=True)
         return response

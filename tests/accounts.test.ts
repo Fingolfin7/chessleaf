@@ -55,6 +55,14 @@ test("account forms, shared reading position and separate libraries after accoun
   await page.getByRole("button", { name: "Next page", exact: true }).click();
   await saved;
   await expect(page.getByLabel("Page number")).toHaveValue("2");
+  await page.getByRole("button", { name: "Download page 2", exact: true }).click();
+  await expect(page.getByText("Saved offline: page 2")).toBeVisible();
+  await page.context().setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("img", { name: "Page 2 of A private test study" })).toBeVisible();
+  await page.context().setOffline(false);
+  await page.getByRole("button", { name: "Reconnect" }).click();
+  await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
   const otherContext = await browser.newContext({
     baseURL: new URL(page.url()).origin,
   });
@@ -72,6 +80,11 @@ test("account forms, shared reading position and separate libraries after accoun
       .getByRole("button", { name: "Sign out of library", exact: true })
       .click();
     await expect(page).toHaveURL(/\/api\/accounts\/login\/$/);
+    await page.context().setOffline(true);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Chessleaf can't reach your library." })).toBeVisible();
+    await expect(page.getByText("A private test study", { exact: true })).toHaveCount(0);
+    await page.context().setOffline(false);
     const second = await signup(page, `${first}b`);
     expect(second.id).not.toBe(owner.id);
     expect(

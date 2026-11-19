@@ -4,6 +4,19 @@ type Account = { id: string; username: string; name: string; email: string };
 let account: Account | null = null;
 let verified = false;
 export const currentAccount = () => account;
+export function offlineLibrary() {
+  return document.cookie.match(
+    /(?:^|;\s*)chessleaf-offline-library=(local|shared|account-\d+)(?:;|$)/,
+  )?.[1];
+}
+export function canDownloadForLibrary() {
+  const expected = account
+    ? `account-${account.id}`
+    : hosted
+      ? "shared"
+      : "local";
+  return verified && offlineLibrary() === expected;
+}
 export function storageKey(key: string): string {
   if (!verified) return `chessleaf:unverified:${key}`;
   return account
@@ -33,8 +46,11 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit) {
 
 export async function initializeHosting() {
   try {
-    const response = await fetch("/api/library/config", { cache: "no-store" });
-    if (!response.ok) return;
+    const response = await fetch("/api/library/config", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return false;
     const config = await response.json();
     hosted = config.hosted === true;
     account = config.accounts && config.user ? config.user : null;
@@ -80,7 +96,8 @@ export async function initializeHosting() {
         if (event.persisted) location.reload();
       });
     }
+    return true;
   } catch {
-    /* The cached shell still supplies the offline explanation. */
+    return false;
   }
 }

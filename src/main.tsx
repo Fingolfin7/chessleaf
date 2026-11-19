@@ -41,6 +41,9 @@ import { useEngine } from "./useEngine";
 import { EnginePanel, EvaluationBar } from "./EnginePanel";
 import { registerPwa } from "./pwa";
 import { LibraryConnection } from "./PwaControls";
+import { OfflineDownload } from "./OfflineDownload";
+import { PageNavigation } from "./PageNavigation";
+import type { ReaderPage as Page } from "./readerPage";
 import {
   apiFetch,
   currentAccount,
@@ -51,25 +54,7 @@ import {
 
 registerPwa();
 
-type Book = {
-  id: string;
-  title: string;
-  pageCount: number;
-  initialPage?: number;
-};
-type Page = {
-  width: number;
-  height: number;
-  imageUrl: string;
-  boards: (Diagram & {
-    needsReview?: boolean;
-    turnSource?: string;
-    warnings?: string[];
-  })[];
-  warnings?: string[];
-  /** Which reading of the book's own piece shapes this page was made with. */
-  glyphs?: number;
-};
+type Book = LibraryBook;
 type Move = LineMove;
 type ParsedLine = InterpretedLine & {
   diagramId: string;
@@ -728,45 +713,16 @@ function App() {
               <span className="book-label">On your reading desk</span>
               <h1 title={book.title}>{book.title}</h1>
             </div>
-            <nav className="page-nav" aria-label="Pages">
-              <button
-                aria-label="Previous page"
-                disabled={index === 0}
-                onClick={() => setIndex((x) => x - 1)}
-              >
-                ‹
-              </button>
-              <label>
-                Page{" "}
-                <input
-                  aria-label="Page number"
-                  type="number"
-                  min={1}
-                  max={book.pageCount}
-                  key={`${book.id}:${index}`}
-                  defaultValue={index + 1}
-                  onBlur={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isInteger(n) && n >= 1 && n <= book.pageCount)
-                      setIndex(n - 1);
-                    else e.target.value = String(index + 1);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") e.currentTarget.blur();
-                  }}
-                />{" "}
-                <span>of {book.pageCount}</span>
-              </label>
-              <button
-                aria-label="Next page"
-                disabled={index >= book.pageCount - 1}
-                onClick={() => setIndex((x) => x + 1)}
-              >
-                ›
-              </button>
-            </nav>
+            <PageNavigation
+              bookId={book.id}
+              index={index}
+              last={book.pageCount - 1}
+              pageCount={book.pageCount}
+              onPage={setIndex}
+            />
           </section>
         )}
+        {book && <OfflineDownload key={book.id} book={book} index={index} />}
         {error && (
           <div className="error" role="alert">
             {error}
@@ -1357,12 +1313,12 @@ function App() {
     </div>
   );
 }
-void initializeHosting().then(() => {
+void initializeHosting().then((connected) => {
   capturePairingFragment();
   createRoot(document.getElementById("root")!).render(
     <>
-      <App />
-      <LibraryConnection />
+      {(connected || !import.meta.env.PROD) && <App />}
+      <LibraryConnection initialOffline={!connected} />
     </>,
   );
 });
