@@ -1,8 +1,5 @@
 import { useEffect, useRef } from "react";
 import "./library.css";
-import { InstallChessleaf } from "./PwaControls";
-import { isLocalApp } from "./local/mode";
-import { isHostedLibrary, storageKey } from "./hosting";
 import type { LibraryBook } from "./readerPage";
 
 export type { LibraryBook } from "./readerPage";
@@ -42,11 +39,7 @@ export function Library({ books, currentId, onOpen, onAdd, onClose }: Props) {
         {books.length ? (
           <ul>
             {books.map((book) => {
-              const saved = Number(
-                isHostedLibrary()
-                  ? (book.initialPage ?? 0)
-                  : localStorage.getItem(storageKey(`chessleaf:${book.id}`)),
-              );
+              const saved = book.initialPage ?? 0;
               return (
                 <li key={book.id}>
                   <button
@@ -76,7 +69,6 @@ export function Library({ books, currentId, onOpen, onAdd, onClose }: Props) {
             Add a book from this device
           </button>
         </footer>
-        {!isLocalApp && <InstallChessleaf />}
       </div>
     </div>
   );

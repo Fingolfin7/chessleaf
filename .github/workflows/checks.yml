@@ -2,46 +2,23 @@ name: Checks
 on: [push, pull_request]
 permissions:
   contents: read
-# A newer push to the same branch replaces a run that is still going.
 concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-          cache: pip
       - run: npm ci
-      - run: python -m pip install -r requirements-dev.txt
-      - run: python -m pytest -q
+      - run: npx tsc -b
+      - run: npm run test:unit
       - run: npm run build
-      # Browser tests use the Google Chrome already on the runner; nothing is downloaded.
-      - run: npx playwright test --config playwright.board.config.ts
-      - run: npx playwright test --config playwright.linking.config.ts
-      # This one starts the real server, which here runs on the runner's Python.
-      - run: npx playwright test --config playwright.pwa.config.ts
-        env:
-          CHESSLEAF_PYTHON: python
-      - run: npx playwright test --config playwright.accounts.config.ts
-        env:
-          CHESSLEAF_PYTHON: python
-      - name: Build deployment image
-        run: docker build -t chessleaf-check .
-      - name: Check recognition within free service memory
-        run: |
-          docker run -d --name chessleaf-check --memory=512m -e CHESSLEAF_ACCOUNTS=1 -e CHESSLEAF_ART_SCAN=0 -e CHESSLEAF_DATA_DIR=/tmp/chessleaf-check chessleaf-check
-          docker exec -i chessleaf-check python < infra/check_container.py
-      - name: Show container result and clean up
-        if: always()
-        run: |
-          docker logs chessleaf-check 2>/dev/null || true
-          docker rm -f chessleaf-check 2>/dev/null || true
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable check --locked
+        working-directory: src-tauri

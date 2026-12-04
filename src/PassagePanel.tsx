@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type AISettings, readJSON, sessionRequest } from "./ai";
+import { type AISettings, readJSON } from "./ai";
 import type { Diagram } from "./Board";
 import { BranchReview } from "./BranchReview";
 import { PositionEditor } from "./PositionEditor";
@@ -13,7 +13,6 @@ import type {
 } from "./SourceSelection";
 import { TranscriptReview } from "./TranscriptReview";
 import "./passages.css";
-import { apiFetch } from "./hosting";
 
 type Props = {
   bookId: string;
@@ -148,16 +147,10 @@ export function PassagePanel(props: Props) {
           mode,
         }),
       };
-      const value =
-        mode === "model"
-          ? await sessionRequest<InterpretedLine>(
-              `/api/books/${bookId}/lines/interpret`,
-              init,
-            )
-          : await readJSON<InterpretedLine>(
-              `/api/books/${bookId}/lines/interpret`,
-              init,
-            );
+      const value = await readJSON<InterpretedLine>(
+        `/api/books/${bookId}/lines/interpret`,
+        init,
+      );
       if (seq !== sequence.current) return;
       setResult(value);
       if (value.transcript !== undefined) setText(value.transcript);
@@ -210,7 +203,7 @@ export function PassagePanel(props: Props) {
     result?.linkDraft?.draftId ??
     result?.linkDraft?.id ??
     initialLink?.id;
-  /** Re-derive the reading on the server: a variation start, or a new position. */
+  /** Re-derive the reading for a variation start or a new position. */
   async function revise(draft: string, branch?: string, start?: string) {
     const seq = ++sequence.current;
     request.current?.abort();
@@ -256,7 +249,7 @@ export function PassagePanel(props: Props) {
     setBusy("Saving the corrected position…");
     setError("");
     try {
-      const response = await apiFetch(
+      const response = await fetch(
         `/api/books/${bookId}/diagrams/${diagramId}`,
         {
           method: "PUT",

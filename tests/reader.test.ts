@@ -1,19 +1,23 @@
 import { test, expect } from "@playwright/test";
-import { spawnSync } from "node:child_process";
-test.skip(
-  !process.env.CHESSLEAF_TEST_BOOK,
-  "Set CHESSLEAF_TEST_BOOK to the local Dvoretsky test PDF.",
-);
+import { PDFDocument } from "mupdf";
+
 test("actual scanned diagrams retain their art and support moves, captures, undo and enlargement", async ({
   page,
 }) => {
+  const book = process.env.CHESSLEAF_TEST_BOOK;
+  test.skip(!book, "Set CHESSLEAF_TEST_BOOK to the local Dvoretsky test PDF.");
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
+  await expect(page.getByRole("button", { name: "Choose a book" })).toBeVisible();
+  await page.locator("input[type=file]").setInputFiles(book!);
   await expect(page.getByRole("heading", { level: 1 })).toContainText(
     "Endgame",
+    { timeout: 30000 },
   );
-  await expect(page.locator(".diagram")).toHaveCount(3);
+  await page.getByLabel("Page number").fill("19");
+  await page.getByLabel("Page number").press("Enter");
+  await expect(page.locator(".diagram")).toHaveCount(3, { timeout: 30000 });
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -36,9 +40,6 @@ test("actual scanned diagrams retain their art and support moves, captures, undo
   await expect(board).toHaveClass(/is-expanded/);
   const box = await board.boundingBox();
   expect(box!.width).toBeGreaterThan(300);
-  await page.screenshot({
-    path: `tmp/reader-${test.info().project.name}-expanded.png`,
-  });
   await expect(square("f2")).toHaveAccessibleName("f2 white king");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(square("f1")).toHaveAccessibleName("f1 white king");
@@ -79,26 +80,46 @@ test("actual scanned diagrams retain their art and support moves, captures, undo
   await expect(
     third.getByRole("gridcell", { name: "a4 white rook", exact: true }),
   ).toBeVisible();
-  await page.screenshot({
-    path: `tmp/reader-${test.info().project.name}.png`,
-    fullPage: true,
-  });
   expect(errors).toEqual([]);
 });
-test("page navigation persists progress and invalid imports explain recovery", async ({
+test("imported books and reading progress survive reload in OPFS", async ({
   page,
 }) => {
+  const book = new PDFDocument();
+  for (let index = 0; index < 2; index++) {
+    book.insertPage(-1, book.addPage([0, 0, 300, 400], 0, {}, ""));
+  }
+  const pdf = book.saveToBuffer("");
+  const bytes = Buffer.from(pdf.asUint8Array());
+  pdf.destroy();
+  book.destroy();
+
   await page.goto("/");
-  await expect(page.locator(".diagram")).toHaveCount(3);
+  await expect(page.getByRole("button", { name: "Choose a book" })).toBeVisible();
+  await page.locator("input[type=file]").setInputFiles({
+    name: "Chessleaf upload test.pdf",
+    mimeType: "application/pdf",
+    buffer: bytes,
+  });
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toHaveText("Chessleaf upload test", { timeout: 30000 });
+  const renderedPage = page.locator(".book-page:not(.is-loading)");
+  await expect(renderedPage).toBeVisible({ timeout: 30000 });
   await page.getByRole("button", { name: "Next page", exact: true }).click();
-  await expect(page.getByLabel("Page number")).toHaveValue("20");
-  await expect(page.locator(".loading")).toBeHidden({ timeout: 30000 });
+  await expect(page.getByLabel("Page number")).toHaveValue("2");
+  await expect(renderedPage).toBeVisible({ timeout: 30000 });
+  await expect.poll(() => page.evaluate(async () => {
+    const response = await fetch("/api/books");
+    const { books } = await response.json();
+    return books[0]?.initialPage;
+  })).toBe(1);
   await page.reload();
-  await expect(page.getByLabel("Page number")).toHaveValue("20");
-  await expect(page.locator(".loading")).toBeHidden({ timeout: 30000 });
+  await expect(title).toHaveText("Chessleaf upload test");
+  await expect(page.getByLabel("Page number")).toHaveValue("2");
+  await expect(renderedPage).toBeVisible({ timeout: 30000 });
   await page.getByLabel("Page number").fill("2.5");
   await page.getByLabel("Page number").press("Enter");
-  await expect(page.getByLabel("Page number")).toHaveValue("20");
+  await expect(page.getByLabel("Page number")).toHaveValue("2");
   await page
     .locator("input[type=file]")
     .setInputFiles({
@@ -111,75 +132,26 @@ test("page navigation persists progress and invalid imports explain recovery", a
   );
   await expect(page.getByRole("button", { name: "Open a book" })).toBeEnabled();
 });
-test("late notation responses cannot replace a different diagram", async ({
-  page,
-}) => {
-  await page.goto("/");
-  await expect(page.locator(".diagram")).toHaveCount(3);
-  const second = page.getByRole("region", { name: "Diagram 2", exact: true });
-  await second
-    .getByRole("gridcell", { name: "f1 white king", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Follow a line", exact: true })
-    .click();
-  await page.getByLabel("Follow the book’s moves").fill("Kf2");
-  let release!: () => void, arrived!: () => void;
-  const gate = new Promise<void>((r) => (release = r)),
-    requested = new Promise<void>((r) => (arrived = r));
-  await page.route("**/api/notation", async (route) => {
-    arrived();
-    await gate;
-    await route.fulfill({
-      json: {
-        moves: [
-          { san: "Kf2", uci: "f1f2", token: "Kf2", fen: "", variations: [] },
-        ],
-        errors: [],
-      },
-    });
+test("AI settings can save and clear a device key without a provider request", async ({ page }) => {
+  const providerRequests: string[] = [];
+  await page.route(/^https:\/\/(?:api\.openai\.com|auth\.openai\.com|chatgpt\.com)\//, (route) => {
+    providerRequests.push(route.request().url());
+    return route.abort();
   });
-  await page.getByRole("button", { name: "Read moves", exact: true }).click();
-  await requested;
-  const third = page.getByRole("region", { name: "Diagram 3", exact: true });
-  await third
-    .getByRole("gridcell", { name: "f3 white king", exact: true })
-    .focus();
-  await page.keyboard.press("Enter");
-  const response = page.waitForResponse("**/api/notation");
-  release();
-  await response;
-  await expect(page.locator(".move-list button")).toHaveCount(0);
-  await expect(
-    third.getByRole("gridcell", { name: "f3 white king", exact: true }),
-  ).toBeVisible();
-});
-test("uploaded books reopen after refresh", async ({ page }) => {
-  const python =
-    process.platform === "win32"
-      ? ".venv/Scripts/python.exe"
-      : ".venv/bin/python";
-  const result = spawnSync(python, [
-    "-c",
-    "import pymupdf,sys; d=pymupdf.open(); p=d.new_page(); p.insert_text((72,72),'Chessleaf upload test'); d.set_metadata({'title':'Chessleaf upload test'}); sys.stdout.buffer.write(d.tobytes())",
-  ]);
-  expect(result.status).toBe(0);
   await page.goto("/");
-  await expect(page.locator(".diagram")).toHaveCount(3);
-  await page
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "test-book.pdf",
-      mimeType: "application/pdf",
-      buffer: result.stdout,
-    });
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Chessleaf upload test",
-  );
-  await expect(page.locator(".loading")).toBeHidden({ timeout: 30000 });
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  await settings.click();
+  const provider = page.getByLabel("Read passages with");
+  const key = page.getByLabel("OpenAI API key", { exact: true });
+  await provider.selectOption("api");
+  await key.fill("fake-test-key");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Settings saved.")).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Chessleaf upload test",
-  );
-  await expect(page.getByLabel("Page number")).toHaveValue("1");
+  await settings.click();
+  await expect(provider).toHaveValue("api");
+  await expect(key).toBeEmpty();
+  await page.getByRole("button", { name: "Remove API key" }).click();
+  await expect(page.getByText("API key removed.")).toBeVisible();
+  expect(providerRequests).toEqual([]);
 });

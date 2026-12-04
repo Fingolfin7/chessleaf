@@ -1,6 +1,6 @@
 # Current development checkpoint
 
-Updated 2026-11-15. This file records the model-assisted linking iteration following the first working prototype. The latest state is in the last "Session checkpoint" section; earlier sections are history.
+Updated 2026-12-04. The last "Session checkpoint" section records the current app build. Earlier sections are historical.
 
 ## Product goal
 
@@ -212,7 +212,7 @@ Reported on Colle: after a move, white pieces showed as outline scraps. Python c
 1. **Remaining piece pictures.** My System (Nimzowitsch, `nimzowitsch_-_my_system.pdf`) has every diagram flagged for review, so it learns no piece set and shows each diagram's own cutouts; better reading there would fix it. Averbakh keeps some hatched-square cutouts; Korchnoi's white king carries a little hatching; a dark piece cut from an orange square has a slight fringe (Smirnov, Hellsten). If a long tail matters, train a small segmentation model: about 100k to 500k parameters on 64-pixel squares, run with onnxruntime-web, piece type as an extra input; train on synthetic boards (free piece sets drawn on plain and hatched squares, with blur, downscaling, halftone and scanner noise) and validate on a small hand-labelled set from real books.
 2. Time the Android app on a real phone; test MOBI; QR pairing; keep both sides of a conflicting correction; per-book "Download from device"; local OCR.
 
-## Local development
+## Historical local development (Python server)
 
 Checkout: `C:\Users\mushu\Documents\Programming\TS\chessleaf`
 
@@ -225,3 +225,10 @@ Run `.\.venv\Scripts\python -m pytest -q` and `npm run build`. Browser configs c
 Dependencies changed: `opencv-python` replaces `opencv-python-headless` to match RapidOCR requirements. Both should not be installed simultaneously. Runtime now also needs `httpx`, `cryptography`, and `rapidocr_onnxruntime`.
 
 Session pairing token and provider credentials are private, never log or commit them. All auth tests use synthetic credentials. Existing source repo is private: https://github.com/Fingolfin7/chessleaf .
+
+## Session checkpoint, 2026-12-04: app-only build
+
+- Removed the Python server and tests, its comparison and association utilities, deployment configuration and launchers, and the hosted account, device-session and PWA/offline download code. The React Native prototype stays in `android-app/`.
+- The React reader always starts its on-device library. AI settings use local routes directly and keep the Tauri-backed credential storage. Wi-Fi library sync still uses its own device pairing code.
+- The book engine waits for its worker to finish initialization before sending an import or page request. This prevents a cold-start import from waiting indefinitely.
+- After `npm ci`, use `npm run app` for Windows development, `npm run app:build` for the Windows installer, or `npm run app:android` for the APK. Both installers use `npm run build` and `dist/`. `npm run dev` uses OPFS in a browser for development and Playwright. See the README for Android environment variables and verification commands.

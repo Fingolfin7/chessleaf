@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type { AnalysisTree, SavedAnalysis } from "./analysis";
-import { apiFetch, storageKey } from "./hosting";
 
 type Save = {
   bookId: string;
@@ -13,18 +12,18 @@ type Pending = Save & {
   phase: "saving" | "failed";
   local: boolean;
 };
-const prefix = () => storageKey("chessleaf:analysis-save:");
+const prefix = "chessleaf:analysis-save:";
 
 function keyOf(save: Save) {
   const turn = save.tree.rootFen.split(" ")[1];
-  return `${prefix()}${save.bookId}:${save.diagramId}:${turn}`;
+  return `${prefix}${save.bookId}:${save.diagramId}:${turn}`;
 }
 
 function restore(): Record<string, Pending> {
   const pending: Record<string, Pending> = {};
   try {
     for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith(prefix())) continue;
+      if (!key.startsWith(prefix)) continue;
       try {
         const save = JSON.parse(
           localStorage.getItem(key) ?? "null",
@@ -59,7 +58,7 @@ export function useAnalysisSaves() {
         const save = latest.current[key];
         publish({ ...latest.current, [key]: { ...save, phase: "saving" } });
         try {
-          const response = await apiFetch(
+          const response = await fetch(
             `/api/books/${save.bookId}/analysis/${save.diagramId}`,
             {
               method: "PUT",
@@ -105,8 +104,6 @@ export function useAnalysisSaves() {
 
   useEffect(() => {
     retry();
-    window.addEventListener("online", retry);
-    return () => window.removeEventListener("online", retry);
   }, []);
 
   function save(value: Save) {

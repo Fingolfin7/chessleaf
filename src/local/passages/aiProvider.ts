@@ -286,7 +286,6 @@ async function codexStream(response: Response): Promise<string> {
 
 export class AIConnection {
   private work: Promise<unknown> = Promise.resolve();
-  private sessionToken: string | undefined;
   private readonly secrets: Secrets;
   private readonly httpFetch: typeof globalThis.fetch;
 
@@ -518,7 +517,6 @@ export class AIConnection {
       }
     };
     return validatedRoutes([
-      ["GET", /^\/api\/ai\/session$/, () => respond(async () => ({ sessionToken: this.sessionToken ??= randomToken(32) }), true)],
       ["GET", /^\/api\/ai\/settings$/, () => respond(() => this.getSettings(), true)],
       ["PUT", /^\/api\/ai\/settings$/, ({ request }) => respond(async () => {
         const body = await readBody(request);

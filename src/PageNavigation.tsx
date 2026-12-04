@@ -1,14 +1,12 @@
 export function PageNavigation({
   bookId,
   index,
-  first = 0,
   last,
   pageCount,
   onPage,
 }: {
   bookId: string;
   index: number;
-  first?: number;
   last: number;
   pageCount: number;
   onPage: (index: number) => void;
@@ -18,7 +16,7 @@ export function PageNavigation({
       <button
         type="button"
         aria-label="Previous page"
-        disabled={index <= first}
+        disabled={index <= 0}
         onClick={() => onPage(index - 1)}
       >
         ‹
@@ -28,13 +26,13 @@ export function PageNavigation({
         <input
           aria-label="Page number"
           type="number"
-          min={first + 1}
+          min={1}
           max={last + 1}
           key={`${bookId}:${index}`}
           defaultValue={index + 1}
           onBlur={(event) => {
             const next = Number(event.target.value) - 1;
-            if (Number.isInteger(next) && next >= first && next <= last)
+            if (Number.isInteger(next) && next >= 0 && next <= last)
               onPage(next);
             else event.target.value = String(index + 1);
           }}
