@@ -2,14 +2,9 @@ import { useEffect, useRef } from "react";
 import "./library.css";
 import { InstallChessleaf } from "./PwaControls";
 import { isHostedLibrary, storageKey } from "./hosting";
+import type { LibraryBook } from "./readerPage";
 
-export type LibraryBook = {
-  id: string;
-  title: string;
-  pageCount: number;
-  format?: string;
-  initialPage?: number;
-};
+export type { LibraryBook } from "./readerPage";
 
 type Props = {
   books: LibraryBook[];

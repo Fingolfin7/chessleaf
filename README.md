@@ -57,6 +57,8 @@ The local server has one shared library and assumes a trusted computer/network. 
 
 ## Pick up on another device
 
+See [Chessleaf for Android](android-app/README.md) to build the native debug APK.
+
 A hosted installation uses **Render for the app, Neon for accounts and saved records, and a private S3 bucket for uploaded books and corrected artwork**. Anyone can create an account; each account has its own books, annotations, reading position, and model connections. Sign in to the same account on your phone and laptop. Your laptop can be switched off.
 
 Sign in with a username or email and password. Google and GitHub sign-in are also supported when the server owner configures those providers. Connect additional sign-in methods through **Settings → Manage account**; matching email addresses never silently combine accounts. Email password recovery requires an email service configured by the server owner.

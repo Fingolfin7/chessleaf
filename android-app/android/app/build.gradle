@@ -1,0 +1,43 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+react {
+    // Include the JS bundle in the debug APK so it runs without Metro.
+    debuggableVariants = []
+    autolinkLibrariesWithApp()
+}
+
+tasks.configureEach {
+    if (name.startsWith("createBundle") && name.endsWith("JsAndAssets")) {
+        inputs.file(rootProject.file("../../src/analysis.ts"))
+        inputs.dir(rootProject.file("../src/assets"))
+    }
+}
+
+android {
+    namespace "com.chessleaf"
+    compileSdk rootProject.ext.compileSdkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    ndkVersion rootProject.ext.ndkVersion
+
+    defaultConfig {
+        applicationId "com.chessleaf"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "0.1.0"
+        manifestPlaceholders.usesCleartextTraffic = "false"
+    }
+
+    buildTypes {
+        debug {
+            manifestPlaceholders.usesCleartextTraffic = "true"
+        }
+    }
+}
+
+dependencies {
+    implementation("com.facebook.react:react-android")
+    implementation("com.facebook.react:hermes-android")
+}
