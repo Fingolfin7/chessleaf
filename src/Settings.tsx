@@ -49,7 +49,7 @@ export function Settings({
           : value,
       );
       onChange(value);
-      if (isLocalDesktop()) setPairCode(storedSession());
+      if (isLocalDesktop() && !isLocalApp) setPairCode(storedSession());
     }
   }
   useEffect(() => {

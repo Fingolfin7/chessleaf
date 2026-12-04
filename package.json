@@ -8,6 +8,7 @@
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build --manifest && node scripts/build-pwa.mjs",
     "test:e2e": "playwright test --config playwright.board.config.ts && playwright test --config playwright.reader.config.ts",
+    "test:unit": "tsx --test tests/unit/*.test.ts",
     "dev:app": "vite --config vite.app.config.ts",
     "build:app": "tsc -b && vite build --config vite.app.config.ts",
     "app": "tauri dev",

@@ -9,6 +9,7 @@ import { OpfsStore, type Store } from "./store";
 import { SyncService, tauriSyncPlatform } from "./syncService";
 
 export { isLocalApp } from "./mode";
+export { passageRoutes } from "./passages";
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 let library: LocalLibrary | null = null;
