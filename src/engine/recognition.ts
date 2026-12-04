@@ -631,16 +631,40 @@ export function cutPiece(tile: Image8, background: Image8): { alpha: Image8; qua
       mask.data[i] = distance[i] > threshold ? 255 : 0;
     }
   }
-  // A wider reach closes wider gaps in an outline, but also fills between a
-  // crown's points or joins hatching, so it is tried only on a clearly broken
-  // cutout and kept only if it makes the piece whole.
+  // A piece whose base reaches the ignored edge is left open there, and a
+  // wider reach closes wider gaps in an outline, but both can also fill
+  // between a crown's points or join hatching, so they are tried only on a
+  // clearly broken cutout and kept only if they make the piece whole.
   const first = fillOutline(mask, 3);
   if (first.quality >= BROKEN_CUTOUT) return first;
-  for (const scale of [0.08, 0.12, 0.16]) {
-    const wider = fillOutline(mask, Math.max(3, pyRound(w * scale)));
-    if (wider.quality >= WHOLE_CUTOUT) return wider;
+  const sealed = sealEdges(mask, margin);
+  for (const reach of [3, ...[0.08, 0.12, 0.16].map((scale) => Math.max(3, pyRound(w * scale)))]) {
+    const again = fillOutline(sealed, reach);
+    if (again.quality >= WHOLE_CUTOUT) return again;
   }
   return first;
+}
+
+/** Join the outermost ink on each inner edge line, closing outlines cut off there. */
+function sealEdges(mask: Image8, margin: number): Image8 {
+  const { width: w, height: h } = mask;
+  const data = new Uint8Array(mask.data);
+  const span = (at: (k: number) => number, length: number) => {
+    let first = -1;
+    let last = -1;
+    for (let k = margin; k < length - margin; k++) {
+      if (data[at(k)]) {
+        if (first < 0) first = k;
+        last = k;
+      }
+    }
+    for (let k = first; first >= 0 && k <= last; k++) data[at(k)] = 255;
+  };
+  span((x) => margin * w + x, w);
+  span((x) => (h - margin - 1) * w + x, w);
+  span((y) => y * w + margin, h);
+  span((y) => y * w + w - margin - 1, h);
+  return { ...mask, data };
 }
 
 function fillOutline(mask: Image8, reach: number): { alpha: Image8; quality: number } {
@@ -694,6 +718,15 @@ export type Artwork = {
 };
 
 /** Cut the printed board into a background and one movable cutout per piece. */
+/**
+ * How good a cutout is as a piece picture, from 0 to 1. A whole cutout beats
+ * a broken one; among whole ones the plainest square wins, since one cut from
+ * hatching can carry some of it along.
+ */
+function artScore(whole: number, background: Image8): number {
+  return whole >= WHOLE_CUTOUT ? WHOLE_CUTOUT + ((1 - WHOLE_CUTOUT) * mean(background.data)) / 255 : Math.round(whole * 100) / 100;
+}
+
 export function recoverArt(rgb: Image8, rect: Rect, labels: Labels): Artwork {
   const [x, y, w, h] = rect;
   const original = crop(rgb, x, y, w, h);
@@ -723,9 +756,7 @@ export function recoverArt(rgb: Image8, rect: Rect, labels: Labels): Artwork {
         rgba[i * 4 + 3] = alpha.data[i];
       }
       const key = (label === label.toUpperCase() ? "w" : "b") + label.toUpperCase();
-      // A whole cutout beats a broken one; among whole ones the plainest square
-      // wins, since one cut from hatching can carry some of it along.
-      const quality = whole >= WHOLE_CUTOUT ? WHOLE_CUTOUT + ((1 - WHOLE_CUTOUT) * mean(bg.data)) / 255 : Math.round(whole * 100) / 100;
+      const quality = artScore(whole, bg);
       if (!(key in sprites) || quality > scores[key]) {
         sprites[key] = { width: size, height: size, channels: 4, data: rgba };
         scores[key] = quality;

@@ -2,10 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chooseSprites } from "../../src/local/library";
 
-test("a diagram keeps its own complete cutouts", () => {
-  const own = { sprites: { wK: "own-wK", bK: "own-bK" }, scores: { wK: 0.8, bK: 0.62 } };
-  const pool = { sprites: { wK: "pool-wK", bK: "pool-bK", wQ: "pool-wQ" }, scores: { wK: 0.95, bK: 0.9, wQ: 0.7 } };
+test("a diagram keeps its own whole cutouts from plain squares", () => {
+  const own = { sprites: { wK: "own-wK", bK: "own-bK" }, scores: { wK: 0.97, bK: 0.92 } };
+  const pool = { sprites: { wK: "pool-wK", bK: "pool-bK", wQ: "pool-wQ" }, scores: { wK: 0.99, bK: 0.99, wQ: 0.7 } };
   assert.deepEqual(chooseSprites(own, [pool]).sprites, { wK: "own-wK", bK: "own-bK", wQ: "pool-wQ" });
+});
+
+test("a cutout from a dark square gives way to one from a plain square", () => {
+  const own = { sprites: { wR: "own-wR", bR: "own-bR" }, scores: { wR: 0.8, bR: 0.8 } };
+  const pool = { sprites: { wR: "pool-wR", bR: "pool-bR" }, scores: { wR: 0.97, bR: 0.75 } };
+  assert.deepEqual(chooseSprites(own, [pool]).sprites, { wR: "pool-wR", bR: "own-bR" });
 });
 
 test("a broken cutout gives way to a more complete one", () => {

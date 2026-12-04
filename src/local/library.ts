@@ -30,7 +30,7 @@ const GLYPH_BOARDS = 32;
 const SCAN_LIMIT = 80;
 const GLYPH_VERSION = 2;
 /** How pieces are cut from a diagram; a change re-reads pages and relearns the book's pieces. */
-const ART_VERSION = 6;
+const ART_VERSION = 7;
 
 export type BookRecord = {
   id: string;
@@ -80,12 +80,16 @@ async function sha256(bytes: Uint8Array): Promise<string> {
 }
 
 const now = () => Date.now() / 1000;
+/** A whole cutout from a square at least this light (about 190 of 255) is kept as it is. */
+const TRUSTED_CUTOUT = WHOLE_CUTOUT + (1 - WHOLE_CUTOUT) * 0.75;
 const emptyPool = (): Sprites => ({ pieces: {}, scanned: false, art: ART_VERSION });
 
 /**
- * Each piece's picture for a diagram: its own cutout when that is complete,
- * otherwise the most complete one on offer. A cutout scoring 0 is unknown,
- * as from a correction saved before cutouts were scored.
+ * Each piece's picture for a diagram: its own cutout when that is whole and
+ * cut from a plain square, otherwise the best one on offer. One cut from a
+ * dark or hatched square can carry some of the square along, so a page's or
+ * the book's cutout from a plain square is preferred to it. A cutout scoring
+ * 0 is unknown, as from a correction saved before cutouts were scored.
  */
 export function chooseSprites(own: Scored, others: Scored[]): Scored {
   const sprites: Record<string, string> = {};
@@ -93,7 +97,7 @@ export function chooseSprites(own: Scored, others: Scored[]): Scored {
   for (const source of [own, ...others]) {
     for (const [key, url] of Object.entries(source.sprites)) {
       const score = source.scores[key] ?? 0;
-      if (key in sprites && (scores[key] >= WHOLE_CUTOUT || score <= scores[key])) continue;
+      if (key in sprites && (scores[key] >= TRUSTED_CUTOUT || score <= scores[key])) continue;
       sprites[key] = url;
       scores[key] = score;
     }
