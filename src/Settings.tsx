@@ -10,6 +10,7 @@ import {
 import "./settings.css";
 import { InstallChessleaf } from "./PwaControls";
 import { isLocalApp } from "./local/mode";
+import { LibrarySync } from "./LibrarySync";
 import { isHostedLibrary, currentAccount } from "./hosting";
 
 type Login = {
@@ -131,6 +132,7 @@ export function Settings({
           </button>
         </header>
         {!isLocalApp && <InstallChessleaf />}
+        {isLocalApp && <LibrarySync />}
         {isHostedLibrary() && (
           <section className="settings-section">
             {currentAccount() && (
@@ -166,7 +168,7 @@ export function Settings({
             {notice}
           </p>
         )}
-        {!isLocalDesktop() && !isHostedLibrary() && (
+        {!isLocalApp && !isLocalDesktop() && !isHostedLibrary() && (
           <section className="settings-section">
             <h3>Connect this device</h3>
             <p>

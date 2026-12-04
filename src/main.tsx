@@ -52,6 +52,7 @@ import {
   storageKey,
 } from "./hosting";
 import { isLocalApp } from "./local/mode";
+import { LIBRARY_CHANGED } from "./LibrarySync";
 /** The on-device library, loaded only in the installed app. */
 const local = () => import("./local");
 
@@ -151,6 +152,11 @@ function App() {
       });
   }
   useEffect(refreshLibrary, [book?.id]);
+  useEffect(() => {
+    // Another device's books may arrive while reading.
+    window.addEventListener(LIBRARY_CHANGED, refreshLibrary);
+    return () => window.removeEventListener(LIBRARY_CHANGED, refreshLibrary);
+  }, []);
   async function reopen(choice: LibraryBook) {
     setLibraryOpen(false);
     try {
@@ -229,8 +235,10 @@ function App() {
     let saved = Number(
       localStorage.getItem(storageKey(`chessleaf:${next.id}`)),
     );
+    // The library keeps the reading place when it can share it with other devices.
     setIndex(
       !isHostedLibrary() &&
+        !isLocalApp &&
         localStorage.getItem(storageKey(`chessleaf:${next.id}`)) !== null &&
         saved >= 0 &&
         saved < next.pageCount
@@ -378,7 +386,7 @@ function App() {
         pageAspect.current = `${p.width}/${p.height}`;
         setPage(p);
         localStorage.setItem(storageKey(`chessleaf:${book.id}`), String(index));
-        if (isHostedLibrary()) {
+        if (isHostedLibrary() || isLocalApp) {
           void request(`/api/books/${book.id}/progress`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
@@ -803,7 +811,7 @@ function App() {
               Choose a book
             </button>
             <p className="small">
-              PDF, EPUB or MOBI · Books stay on this computer.
+              PDF, EPUB or MOBI · Books stay on this device.
             </p>
             {library.length > 0 && (
               <div className="recent-books">

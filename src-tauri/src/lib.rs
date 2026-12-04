@@ -1,8 +1,12 @@
+mod sync;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
     .plugin(tauri_plugin_fs::init())
     .plugin(tauri_plugin_dialog::init())
+    .manage(sync::SyncHost::default())
+    .invoke_handler(tauri::generate_handler![sync::sync_host_start, sync::sync_host_stop, sync::sync_reply])
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(

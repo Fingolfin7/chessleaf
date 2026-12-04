@@ -15,7 +15,7 @@ type Props = {
   onClose: () => void;
 };
 
-/** Books opened before on this computer; they reopen without uploading. */
+/** Books opened before on this device; they reopen without uploading. */
 export function Library({ books, currentId, onOpen, onAdd, onClose }: Props) {
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => dialog.current?.focus(), []);

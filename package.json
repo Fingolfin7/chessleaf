@@ -11,7 +11,10 @@
     "dev:app": "vite --config vite.app.config.ts",
     "build:app": "tsc -b && vite build --config vite.app.config.ts",
     "app": "tauri dev",
-    "app:build": "tauri build"
+    "app:build": "tauri build",
+    "tauri": "tauri",
+    "app:android": "tauri android build --apk",
+    "test:unit": "tsx --test \"tests/unit/*.test.ts\""
   },
   "dependencies": {
     "@scoriiu/fenshot": "0.1.5",

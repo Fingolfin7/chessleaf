@@ -133,3 +133,16 @@
     font-size: 0;
   }
 }
+.settings-dialog label.settings-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.settings-dialog label.settings-check input {
+  width: auto;
+}
+.sync-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}

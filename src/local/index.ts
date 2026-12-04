@@ -6,6 +6,7 @@ import { Engine } from "../engine/client";
 import { LocalLibrary } from "./library";
 import { createRouter, installFetch, type Route } from "./router";
 import { OpfsStore, type Store } from "./store";
+import { SyncService, tauriSyncPlatform } from "./syncService";
 
 export { isLocalApp } from "./mode";
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -16,7 +17,9 @@ let store: Store | null = null;
 export async function startLocalLibrary(extraRoutes: (library: LocalLibrary, store: Store) => Route[] = () => []) {
   store = inTauri ? new (await import("./tauriStore")).TauriStore() : new OpfsStore();
   library = new LocalLibrary(store, new Engine());
-  installFetch(createRouter(library, store, extraRoutes(library, store)));
+  const sync = new SyncService(store, inTauri ? await tauriSyncPlatform() : { canHost: false });
+  installFetch(createRouter(library, store, [...extraRoutes(library, store), ...sync.routes()]));
+  void sync.start();
   return library;
 }
 

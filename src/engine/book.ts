@@ -8,7 +8,11 @@ import type { Image8 } from "./cv";
 import { pageScale, type Rect } from "./recognition";
 
 const f32 = Math.fround;
-/** Reflowable formats receive a stable page layout for anchored diagrams. */
+/**
+ * Reflowable formats receive a stable page layout for anchored diagrams.
+ * (mupdf.js's isReflowable() drops its answer, so the format decides: only
+ * PDF has fixed pages among the formats Chessleaf opens.)
+ */
 const LAYOUT = { width: 672, height: 1032, em: 13 } as const;
 const MAGIC: Record<string, string> = { pdf: "application/pdf", epub: "application/epub+zip", mobi: "application/x-mobipocket-ebook" };
 
@@ -30,17 +34,12 @@ export function openBook(bytes: Uint8Array, fileName: string): OpenBook {
     throw new BookError("Could not read this book. Choose a PDF, EPUB, or unprotected MOBI file.", { cause: error });
   }
   if (document.needsPassword()) throw new BookError("This book is password protected. Open an unprotected copy.");
-  if (reflowable(document)) document.layout(LAYOUT.width, LAYOUT.height, LAYOUT.em);
+  if (extension !== "pdf") document.layout(LAYOUT.width, LAYOUT.height, LAYOUT.em);
   const pageCount = document.countPages();
   if (!(pageCount > 0 && pageCount <= 10000)) throw new BookError("This book has no readable pages or is too large.");
   const stem = fileName.replace(/\.[^.]+$/, "").replace(/[_-]/g, " ");
   const title = (document.getMetaData("info:Title") ?? "").trim() || stem;
   return { document, pageCount, title, format: extension.toUpperCase() };
-}
-
-function reflowable(document: mupdf.Document): boolean {
-  // mupdf.js declares isReflowable() as void, but it returns the flag.
-  return Boolean((document.isReflowable as unknown as () => boolean)());
 }
 
 /** MuPDF's fz_round_rect: whole pixels covering a rect, allowing float error. */

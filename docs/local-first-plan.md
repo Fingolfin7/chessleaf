@@ -1,5 +1,15 @@
 # Chessleaf local-first plan
 
+## Status, 2026-12-04
+
+What was built differs from the plan below in these ways (details in `HANDOFF.md`):
+
+- **One app, two installs.** The React reader ships in Tauri 2 on Windows and Android instead of a separate React Native reader. Book processing was ported from Python to TypeScript on WebAssembly (MuPDF, OpenCV, ONNX Runtime) and runs on each device; on the 78 test PDFs it reads every board exactly as the Python pipeline did.
+- **Nothing to migrate.** The only reader was testing, so export and import of hosted libraries are dropped.
+- **Sync on home Wi-Fi.** The computer listens while phone sync is on; the phone enters its address and a 12-letter code once (no QR or PeerJS yet). Later change wins per record (a book's progress, one corrected diagram, one diagram's analysis, one saved passage), with deletions kept as tombstones. Conflicting corrections are not yet kept side by side.
+- **Books copy automatically** during sync, checked against their hash, rather than on request. A per-book "Download from device" choice is still open if phone storage needs it.
+- **Still open:** timing on a physical phone, MOBI testing, QR pairing, keeping both sides of a conflict, and removing the server, Django and hosting once the passage and AI port lands.
+
 ## The experience
 
 Install Chessleaf on Windows and Android. Import a chess book, play on its printed diagrams, save study lines, and pick up where you left off. Each device owns its library and can read, process, and save books offline. The apps work without a Chessleaf account or a hosted Chessleaf service.

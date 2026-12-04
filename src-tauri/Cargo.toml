@@ -22,3 +22,5 @@ tauri = { version = "2.13.0", features = ["protocol-asset"] }
 tauri-plugin-log = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
+tiny_http = "0.12"
+sha2 = "0.10"
