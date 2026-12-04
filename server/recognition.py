@@ -15,6 +15,7 @@ import onnxruntime as ort
 from PIL import Image
 
 from . import glyphs as book_glyphs
+from .cloud import hosted
 
 ROOT = Path(__file__).resolve().parents[1]
 LABELS = "1KQRBNPkqrbnp"
@@ -27,7 +28,9 @@ def session():
     if model is None:
         raise RuntimeError("Diagram recognition model is missing. Run npm install first.")
     options = ort.SessionOptions()
-    options.intra_op_num_threads = 2
+    options.intra_op_num_threads = 1 if hosted() else 2
+    if hosted():
+        options.enable_cpu_mem_arena = False
     return ort.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
 
 

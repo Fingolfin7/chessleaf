@@ -76,6 +76,17 @@ def yield_to_reader(limit:float=30):
         time.sleep(.1)
 
 
+@contextmanager
+def rendering():
+    with _render_lock:
+        try:
+            yield
+        finally:
+            if cloud.hosted():
+                # Large embedded images can leave MuPDF's native cache full.
+                pymupdf.TOOLS.store_shrink(100)
+
+
 def data_directory() -> Path:
     return current_root(DATA)
 log=logging.getLogger(__name__)
@@ -96,7 +107,7 @@ def register(path:Path, original_name:str|None=None, demo=False, uploaded=False)
     try:
         # Some Windows versions of MuPDF retain a failed-open file handle.
         # Elsewhere, open the path to avoid copying large uploads into memory.
-        with _render_lock:
+        with rendering():
             document = (
                 pymupdf.open(stream=path.read_bytes(), filetype=path.suffix[1:])
                 if os.name == "nt" else pymupdf.open(path)
@@ -350,7 +361,7 @@ def page_image(book_id:str,index:int)->Path:
     path=directory/"assets"/f"page-{index}.png"
     if path.is_file(): return path
     # Use the same render budget and lock order as diagram recognition.
-    with _render_lock, image_lock(directory,index):
+    with rendering(), image_lock(directory,index):
         if path.is_file(): return path
         if not cloud.restore_file(Path(record["source"])):
             raise HTTPException(404,"The original book is unavailable. Please upload it again.")
@@ -376,7 +387,7 @@ def process_page(book_id:str,index:int,samples:list|None=None):
     assets.mkdir(exist_ok=True)
     cached=directory/f"page-{index}-v4.json"
     with _guard: lock=_locks.setdefault(f"{directory}:{index}",threading.Lock())
-    with lock, _render_lock:
+    with lock, rendering():
         generation,model=book_glyphs(directory)
         if cached.exists() and samples is None:
             page=json.loads(cached.read_text(encoding="utf-8"))
@@ -424,7 +435,8 @@ def process_page(book_id:str,index:int,samples:list|None=None):
             if detected is None: raise RuntimeError("Recognition failed")
             for board in [*detected,*unread]:
                 tiles,read=board.pop("tiles"),board.pop("read")
-                if samples is not None and board["meanConfidence"]>=.75: samples.append((tiles,read))
+                if samples is not None and len(samples)<GLYPH_BOARDS and board["meanConfidence"]>=.75:
+                    samples.append((tiles,read))
             identify_diagrams(directory,index,[*detected,*unread],pix.width,pix.height)
             missed=diagnostics.get("candidateCount",0)-len(detected)-len(unread)
             if missed>0:
