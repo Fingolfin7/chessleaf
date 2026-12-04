@@ -51,7 +51,7 @@
 }
 .selection-toolbar {
   position: sticky;
-  top: 8px;
+  top: calc(var(--topbar-h) + env(safe-area-inset-top) + 8px);
   z-index: 15;
   max-width: 800px;
   margin: 0 auto 12px;
@@ -218,55 +218,37 @@
   font-size: 11px;
   color: #637780;
 }
-.saved-passages {
-  max-width: 900px;
-  margin: 16px auto;
+.saved-passages p {
   font-size: 12px;
-  color: #637780;
+  color: var(--slate);
+  margin: 0 0 6px;
 }
-.saved-passages button {
-  padding: 5px 9px;
-  margin: 6px 6px 0 0;
-  font-size: 12px;
+.passage-move-current,
+.move-flow button[aria-current],
+.move-list button[aria-current] {
+  background: var(--teal-soft);
+  border-color: #8fb3b3;
 }
-.passage-move-current {
-  background: #d6e6e5;
-}
-.study-bar.has-line {
-  flex-wrap: wrap;
-}
-.study-line-navigation {
+.move-flow {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-wrap: wrap;
-  flex-basis: 100%;
-  max-height: 110px;
+  max-height: 180px;
   overflow-y: auto;
-  padding-top: 9px;
-  border-top: 1px solid #d9e1e5;
 }
-.study-line-navigation button {
+.move-flow button,
+.move-list button {
   font-size: 12px;
-  padding: 5px 9px;
+  padding: 4px 8px;
+  font-variant-numeric: tabular-nums;
 }
 .passage-panel .variation,
 .study-line-navigation .variation {
   flex-wrap: wrap;
   max-width: 100%;
 }
-.has-active-diagram.has-source-line {
-  padding-bottom: 190px;
-}
 @media (max-width: 700px) {
-  .has-active-diagram.has-source-line {
-    padding-bottom: 245px;
-  }
-  .study-line-navigation {
-    flex-basis: auto;
-    width: 100%;
-    max-height: 86px;
-  }
   .selection-toolbar {
     top: 4px;
     align-items: flex-start;
@@ -288,17 +270,10 @@
     flex: 1;
   }
 }
-.study-line-navigation.own-analysis {
-  max-height: 84px;
-}
-.analysis-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: #285e60;
-  margin-right: 2px;
-}
 .study-line-navigation .analysis-remove {
-  margin-left: auto;
+  margin-top: 8px;
+  font-size: 12px;
+  padding: 4px 9px;
   color: #8a3b2f;
   background: none;
   border-color: #e5cfc9;
@@ -483,5 +458,23 @@
 @media (max-width: 700px) {
   .passage-compare {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Inside the study panel the passage tools take the panel's width. */
+.study-panel .passage-panel {
+  max-width: none;
+  margin: 12px 0;
+  padding: 14px;
+  scroll-margin: 12px;
+}
+.study-panel .passage-panel header {
+  flex-wrap: wrap;
+}
+@container panel (max-width: 560px) {
+  .passage-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .passage-actions > button {
+    flex: 1 1 auto;
   }
 }

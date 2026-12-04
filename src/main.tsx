@@ -32,7 +32,15 @@ import { PositionEditor } from "./PositionEditor";
 import { Library, type LibraryBook } from "./Library";
 import { useEngine } from "./useEngine";
 import { EnginePanel, EvaluationBar } from "./EnginePanel";
-import { PageNavigation, type PageFit } from "./PageNavigation";
+import { PageNavigation, PageTurn, type PageFit } from "./PageNavigation";
+import { Icon, type IconName } from "./Icon";
+import {
+  DockChoice,
+  StudyPanel,
+  pinnedStyle,
+  useDock,
+  usePinnedRect,
+} from "./StudyPanel";
 import type { ReaderPage as Page } from "./readerPage";
 import { localPagePicture, startLocalLibrary } from "./local";
 import { LIBRARY_CHANGED } from "./LibrarySync";
@@ -84,6 +92,32 @@ function pageSize(shape: string) {
     "--page-aspect": shape.replace("/", " / "),
   } as React.CSSProperties;
 }
+/** A study-panel control: an icon above (or beside) its name. */
+function Action({
+  icon,
+  label,
+  className = "",
+  ...rest
+}: {
+  icon: IconName;
+  label: string;
+} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button type="button" className={`action ${className}`} {...rest}>
+      <Icon name={icon} />
+      <span>{label}</span>
+    </button>
+  );
+}
+/** Typing somewhere, or on a board that uses the arrow keys itself. */
+function keysInUse(target: EventTarget | null) {
+  const element = target as HTMLElement | null;
+  return (
+    !!element?.closest?.(
+      "input, textarea, select, [contenteditable], .chessleaf-board, [role=dialog], [role=separator]",
+    ) || !!document.querySelector("[aria-modal=true]")
+  );
+}
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
@@ -119,6 +153,9 @@ function App() {
     [extractRequest, setExtractRequest] = useState(0),
     [passageVersion, setPassageVersion] = useState(0);
   const picture = usePagePicture(book?.id, index);
+  const dock = useDock(),
+    [slot, setSlot] = useState<HTMLElement | null>(null),
+    pinnedRect = usePinnedRect(expanded ? slot : null);
   const [analysis, setAnalysis] = useState<SavedAnalysis>({}),
     [notice, setNotice] = useState(""),
     [editing, setEditing] = useState<string | null>(null),
@@ -157,7 +194,9 @@ function App() {
     pageAspect = useRef("");
   const [fit, setFit] = useState<PageFit>(() => {
     try {
-      return localStorage.getItem("chessleaf:pageFit") === "width" ? "width" : "page";
+      return localStorage.getItem("chessleaf:pageFit") === "width"
+        ? "width"
+        : "page";
     } catch {
       return "page";
     }
@@ -372,7 +411,9 @@ function App() {
           body: JSON.stringify({ page: index }),
         }).catch(() => {
           if (!controller.signal.aborted)
-            setNotice("Could not save your reading place. Reopen this page to try again.");
+            setNotice(
+              "Could not save your reading place. Reopen this page to try again.",
+            );
         });
       })
       .catch((e) => {
@@ -460,26 +501,35 @@ function App() {
     };
   }, [book?.id, index, !!page]);
   useEffect(() => {
+    // The page stays readable beside a pinned board; Escape puts it back.
     if (!expanded) return;
-    const old = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     function esc(e: KeyboardEvent) {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !document.querySelector("[aria-modal=true]"))
         setExpanded(false);
-      }
     }
     window.addEventListener("keydown", esc);
-    return () => {
-      document.body.style.overflow = old;
-      window.removeEventListener("keydown", esc);
-    };
+    return () => window.removeEventListener("keydown", esc);
   }, [expanded]);
   useEffect(() => {
-    if (lineOpen && !expanded)
+    if (!book) return;
+    // Arrow keys turn pages unless something else is using them.
+    function turn(e: KeyboardEvent) {
+      if (e.altKey || e.ctrlKey || e.metaKey || keysInUse(e.target)) return;
+      if (e.key === "ArrowRight" && index < book!.pageCount - 1)
+        setIndex(index + 1);
+      else if (e.key === "ArrowLeft" && index > 0) setIndex(index - 1);
+      else return;
+      e.preventDefault();
+    }
+    window.addEventListener("keydown", turn);
+    return () => window.removeEventListener("keydown", turn);
+  }, [book, index]);
+  useEffect(() => {
+    if (lineOpen)
       document
         .querySelector(".notation-panel")
-        ?.scrollIntoView({ block: "center", behavior: "instant" });
-  }, [lineOpen, expanded]);
+        ?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [lineOpen]);
   useEffect(() => {
     if (!book) return;
     // The printed page is drawn quickly; show it while its diagrams are read.
@@ -578,7 +628,8 @@ function App() {
     setSourceOpen(true);
     setSelecting(true);
     setLineOpen(false);
-    setExpanded(false);
+    // A phone needs the room to mark the passage; a wide window keeps the board.
+    if (!dock.wide) setExpanded(false);
     setParsed(null);
     setLineError("");
     requestAnimationFrame(() =>
@@ -601,7 +652,7 @@ function App() {
     setSourceOpen(true);
     setSelecting(false);
     setLineOpen(false);
-    setExpanded(false);
+    if (!dock.wide) setExpanded(false);
     setExtractRequest(0);
     setLineError("");
     setParsed(
@@ -616,7 +667,7 @@ function App() {
     requestAnimationFrame(() =>
       document
         .querySelector(".passage-panel")
-        ?.scrollIntoView({ block: "center", behavior: "instant" }),
+        ?.scrollIntoView({ block: "nearest", behavior: "instant" }),
     );
   }
   function playSequence(sequence: Move[]) {
@@ -687,30 +738,462 @@ function App() {
       </React.Fragment>
     ));
   }
+  const diagramNumber = active
+    ? (page?.boards.findIndex((d) => d.id === active) ?? -1) + 1
+    : 0;
+  const side = dock.layout === "left" || dock.layout === "right";
+  const panelFloating = side ? !!book : !!(active && page);
+
+  const pinned = expanded && !!activeDiagram;
+  const unreadCount = page?.boards.filter((d) => d.unread).length ?? 0;
+  const savedPassages = !!sourceLinks.length && (
+    <section
+      className="panel-section saved-passages"
+      aria-label="Saved passages"
+    >
+      <h3>Linked passages on this page</h3>
+      {sourceLinks.some((link) => passageReview(link) === "unmatched") && (
+        <p>
+          To recover an unmatched passage, select its diagram and link the
+          highlighted text again.
+        </p>
+      )}
+      <div className="chip-row">
+        {sourceLinks.map((link, i) => (
+          <button
+            type="button"
+            key={link.id}
+            disabled={passageReview(link) === "unmatched"}
+            onClick={() => openSource(link)}
+          >
+            Passage {i + 1}
+            {passageReview(link) === "unmatched"
+              ? " · Diagram unavailable"
+              : passageReview(link) === "position_changed"
+                ? " · Review needed"
+                : ""}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+  const notes = !!recognitionNotes.length && (
+    <details className="panel-section recognition-notes">
+      <summary>About this page’s recognition</summary>
+      {recognitionNotes.map((w, i) => (
+        <p key={i}>{w}</p>
+      ))}
+    </details>
+  );
+  const dockChoice = dock.wide && (
+    <DockChoice dock={dock.dock} onDock={dock.setDock} />
+  );
+  const activeHead = active && activeDiagram && (
+    <>
+      <div className="panel-title">
+        <h2>Diagram {diagramNumber}</h2>
+        {(activeDiagram.unread || activeDiagram.needsReview) && (
+          <span className="badge">
+            {activeDiagram.unread ? "Set the pieces" : "Check the reading"}
+          </span>
+        )}
+        <span className="panel-title-tools">
+          {dockChoice}
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Close diagram"
+            title="Close diagram"
+            onClick={() => {
+              setExpanded(false);
+              setActive(null);
+            }}
+          >
+            <Icon name="close" />
+          </button>
+        </span>
+      </div>
+      <div className="panel-subtitle">
+        <label className="turn-select">
+          <select
+            aria-label="Side to move in the diagram"
+            value={rootTurn}
+            onChange={(e) => changeTurn(e.target.value as "w" | "b")}
+          >
+            <option value="w">White to move first</option>
+            <option value="b">Black to move first</option>
+          </select>
+        </label>
+        <span className="panel-status" role="status">
+          {notice ||
+            current?.message ||
+            (activeDiagram.turnSource === "unknown"
+              ? "Check whose turn it is in the book."
+              : "Explore the position")}
+        </span>
+      </div>
+    </>
+  );
+  const idleHead = (
+    <>
+      <div className="panel-title">
+        <h2>
+          {page
+            ? page.boards.length
+              ? `${page.boards.length} playable diagram${page.boards.length === 1 ? "" : "s"}`
+              : "No diagrams on this page"
+            : "Reading this page…"}
+        </h2>
+        {unreadCount > 0 && (
+          <span className="badge">{unreadCount} to set by hand</span>
+        )}
+        <span className="panel-title-tools">
+            {(side || !active) && dockChoice}
+          </span>
+      </div>
+      <p className="panel-status">
+        {page?.boards.length
+          ? "Drag a piece on the page, or tap a piece and then its square."
+          : page
+            ? "Use the arrows to keep reading."
+            : "The diagrams become playable once they are read."}
+      </p>
+    </>
+  );
+  // Along the bottom, the page overview stays in the page's flow below it and
+  // the diagram's controls float; moving one into the other would shift the
+  // page under the reader's finger.
+  const overviewInFlow = !side;
+  const panelActions = active && activeDiagram && (
+    <>
+      <Action
+        icon="undo"
+        label="Undo"
+        disabled={!current?.canUndo}
+        onClick={() => active && handles.current[active]?.undo()}
+      />
+      <Action
+        icon="reset"
+        label="Reset"
+        title="Back to the printed position"
+        onClick={() => {
+          if (active) handles.current[active]?.reset();
+          if (!sourceOpen) setParsed(null);
+        }}
+      />
+      <Action
+        icon={expanded ? "unpin" : "pin"}
+        label={expanded ? "Return to page" : "Enlarge"}
+        aria-pressed={expanded}
+        title={
+          expanded
+            ? "Put the board back on the page (Esc)"
+            : "Play on a large board here, beside the page"
+        }
+        onClick={() => setExpanded((x) => !x)}
+      />
+      <Action
+        icon="edit"
+        label="Correct position"
+        className={
+          activeDiagram.unread || activeDiagram.needsReview
+            ? "needs-attention"
+            : ""
+        }
+        onClick={() => {
+          setEditing(active);
+          setExpanded(false);
+        }}
+      />
+      <Action
+        icon="line"
+        label="Follow a line"
+        aria-pressed={lineOpen}
+        onClick={() => {
+          setLineOpen((x) => !x);
+          setSourceOpen(false);
+          setSelecting(false);
+          setRects([]);
+          setSelectedLink(null);
+        }}
+      />
+      <Action
+        icon="link"
+        label="Link passage"
+        aria-pressed={sourceOpen}
+        onClick={newPassage}
+      />
+    </>
+  );
+  const activeBody = active && activeDiagram && book && page && (
+    <>
+      {saveNotice}
+      {!!ownLine.length && (
+        <section
+          className="panel-section study-line-navigation own-analysis"
+          role="group"
+          aria-label="Your analysis"
+        >
+          <h3 className="analysis-label">Your analysis</h3>
+          <div className="move-flow">
+            <button type="button" onClick={() => playOwn([])}>
+              Start
+            </button>
+            {moveButtons(ownLine, [], 0, playOwn)}
+          </div>
+          {ownCurrent && (
+            <button
+              type="button"
+              className="analysis-remove"
+              title="Remove this move and everything after it"
+              onClick={() => {
+                const tree = removeBranch(ownTree!, ownCurrent.id);
+                storeAnalysis(active, tree);
+                handles.current[active]?.undo();
+              }}
+            >
+              Remove {ownCurrent.san}
+            </button>
+          )}
+        </section>
+      )}
+      {sourceOpen && parsed && !!parsed.moves.length && (
+        <section
+          className="panel-section study-line-navigation"
+          role="group"
+          aria-label="Linked move navigation"
+        >
+          <h3>From the book</h3>
+          <div className="move-flow">
+            <button type="button" onClick={() => playSequence([])}>
+              Start
+            </button>
+            {moveButtons(parsed.moves)}
+          </div>
+        </section>
+      )}
+      <EnginePanel
+        engine={engine}
+        onPlay={(uci, fen) => {
+          const board = handles.current[active];
+          if (board?.getFen() === fen) board.playUci(uci, true);
+        }}
+      />
+      {lineOpen && (
+        <form className="panel-section notation-panel" onSubmit={parseLine}>
+          <label htmlFor="notation">Follow the book’s moves</label>
+          <p>
+            Paste a line in algebraic, figurine or English descriptive notation.
+            Moves start from the current position.
+          </p>
+          <div className="notation-input">
+            <textarea
+              id="notation"
+              rows={3}
+              value={line}
+              onChange={(e) => setLine(e.target.value)}
+              placeholder="1. Kf2!  … or … 1. P-K4 P-K4 2. N-KB3"
+              required
+            />
+            <button className="primary" type="submit">
+              Read moves
+            </button>
+          </div>
+          {lineError && <p role="alert">{lineError}</p>}
+          {parsed && (
+            <div className="move-list">
+              {moveButtons(parsed.moves)}
+              {!parsed.moves.length && (
+                <p>
+                  No verified moves found. Check the notation and starting
+                  position.
+                </p>
+              )}
+            </div>
+          )}
+        </form>
+      )}
+      {sourceOpen && (
+        <PassagePanel
+          key={`${book.id}:${index}:${active}:${selectedLink?.id ?? passageVersion}`}
+          bookId={book.id}
+          boardPage={index}
+          sourcePage={index}
+          diagramId={active}
+          startFen={sourceStartFen}
+          rects={rects}
+          onRectsChange={setRects}
+          selecting={selecting}
+          onSelect={() => {
+            setSelecting(true);
+            requestAnimationFrame(() =>
+              document
+                .querySelector(".book-page")
+                ?.scrollIntoView({ block: "start", behavior: "instant" }),
+            );
+          }}
+          extractRequest={extractRequest}
+          settings={settings}
+          onSettings={() => setSettingsOpen(true)}
+          initialLink={selectedLink}
+          needsReview={
+            !!selectedLink && passageReview(selectedLink) === "position_changed"
+          }
+          pageImageUrl={page.imageUrl}
+          pageWidth={page.width}
+          pageHeight={page.height}
+          onPlay={playSequence}
+          boardPath={current?.path}
+          diagram={activeDiagram}
+          diagramNumber={diagramNumber}
+          onDiagramChange={(updated) => {
+            // The panel stays open and checks its reading again.
+            setPage(
+              (previous) =>
+                previous && {
+                  ...previous,
+                  boards: previous.boards.map((d) =>
+                    d.id === updated.id ? { ...d, ...updated } : d,
+                  ),
+                },
+            );
+            const fields = updated.fen.split(" ");
+            if (fields.length >= 4) fields[3] = "-";
+            setSourceStartFen(fields.join(" "));
+            setNotice("Position saved. It will be used from now on.");
+          }}
+          onResult={(value) => {
+            setParsed({
+              ...value,
+              diagramId: active,
+              context: contextRef.current,
+            });
+            setLineError("");
+          }}
+          onInvalidate={() => setParsed(null)}
+          onSaved={(link) => {
+            setSourceLinks((previous) => [
+              ...previous.filter((item) => item.id !== link.id),
+              link,
+            ]);
+            setSelectedLink((previous) =>
+              previous?.id === link.id ? link : previous,
+            );
+          }}
+          onClose={() => {
+            setSourceOpen(false);
+            setSelecting(false);
+            setRects([]);
+            setSelectedLink(null);
+          }}
+        >
+          {parsed && (
+            <div className="move-list">{moveButtons(parsed.moves)}</div>
+          )}
+        </PassagePanel>
+      )}
+      {!overviewInFlow && savedPassages}
+      {!overviewInFlow && notes}
+    </>
+  );
+  const idleBody = page && (
+    <>
+      {!(overviewInFlow && active) && saveNotice}
+      {!!page.boards.length && (
+        <section className="panel-section" aria-label="Diagrams on this page">
+          <div className="diagram-choices">
+            {page.boards.map((d, i) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => {
+                  activate(d.id);
+                  setExpanded(true);
+                }}
+              >
+                <span className="diagram-choice-number">{i + 1}</span>
+                <span>
+                  Explore diagram {i + 1}
+                  {d.unread
+                    ? " · set by hand"
+                    : d.needsReview
+                      ? " · check"
+                      : ""}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {savedPassages}
+      {notes}
+      {!!page.boards.length && (
+        <p className="panel-footnote">
+          Try your own variations. Reset always brings back the printed diagram.
+        </p>
+      )}
+    </>
+  );
   return (
-    <div className="reader-app">
+    <div
+      className={`reader-app ${dock.wide ? "is-wide" : "is-narrow"} layout-${dock.layout} ${book ? "has-book" : ""} ${panelFloating ? "has-floating-panel" : ""}`}
+    >
       <header className="topbar">
         <a className="brand" href="/" aria-label="Chessleaf home">
           <img src="/leaf.svg" alt="" />
-          Chessleaf<span className="prototype">First edition</span>
+          <span className="wordmark">Chessleaf</span>
         </a>
+        {book && (
+          <h1 className="book-title" title={book.title}>
+            {book.title}
+          </h1>
+        )}
+        {book && (
+          <PageNavigation
+            bookId={book.id}
+            index={index}
+            last={book.pageCount - 1}
+            pageCount={book.pageCount}
+            onPage={setIndex}
+            fit={fit}
+            onFit={chooseFit}
+          />
+        )}
         <div className="topbar-actions">
-          <button type="button" onClick={() => setSettingsOpen(true)}>
-            Settings
-          </button>
           {library.length > 0 && (
             <button
               type="button"
+              className="icon-button labelled"
+              aria-label="Your books"
+              title="Your books"
               onClick={() => {
                 refreshLibrary();
                 setLibraryOpen(true);
               }}
             >
-              Your books
+              <Icon name="books" />
+              <span>Your books</span>
             </button>
           )}
-          <button className="open-book" onClick={() => upload.current?.click()}>
-            Open a book <span aria-hidden="true">↗</span>
+          <button
+            type="button"
+            className="icon-button labelled open-book"
+            aria-label="Open a book"
+            title="Open a book"
+            onClick={() => upload.current?.click()}
+          >
+            <Icon name="open" />
+            <span>Open a book</span>
+          </button>
+          <button
+            type="button"
+            className="icon-button labelled"
+            aria-label="Settings"
+            title="Settings"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Icon name="gear" />
+            <span>Settings</span>
           </button>
         </div>
         <input
@@ -721,27 +1204,8 @@ function App() {
           onChange={(e) => importBook(e.target.files?.[0])}
         />
       </header>
-      <main
-        className={`fit-${fit} ${active ? "has-active-diagram" : ""} ${(sourceOpen && parsed) || ownLine.length ? "has-source-line" : ""}`}
-      >
-        {!active && saveNotice}
-        {book && (
-          <section className="reader-heading" aria-label="Book navigation">
-            <div className="book-heading">
-              <span className="book-label">On your reading desk</span>
-              <h1 title={book.title}>{book.title}</h1>
-            </div>
-            <PageNavigation
-              bookId={book.id}
-              index={index}
-              last={book.pageCount - 1}
-              pageCount={book.pageCount}
-              onPage={setIndex}
-              fit={fit}
-              onFit={chooseFit}
-            />
-          </section>
-        )}
+      <main className={`fit-${fit}`}>
+        {!book && saveNotice}
         {error && (
           <div className="error" role="alert">
             {error}
@@ -755,29 +1219,25 @@ function App() {
           </div>
         )}
         {book && !page && busy && (
-          <>
-            <div className="page-hint" role="status">
-              <span className="live-dot" />
-              Reading the diagrams on this page…
-            </div>
-            <div className="page-desk">
-              <div
-                className="book-page is-loading"
-                style={
-                  pageAspect.current
-                    ? pageSize(pageAspect.current)
-                    : undefined
-                }
-              >
-                <img
-                  className="page-image"
-                  src={picture}
-                  alt={`Page ${index + 1} of ${book.title}`}
-                  draggable={false}
-                />
+          <div className="page-desk">
+            <div
+              className="book-page is-loading"
+              style={
+                pageAspect.current ? pageSize(pageAspect.current) : undefined
+              }
+            >
+              <img
+                className="page-image"
+                src={picture}
+                alt={`Page ${index + 1} of ${book.title}`}
+                draggable={false}
+              />
+              <div className="page-hint" role="status">
+                <span className="live-dot" />
+                Reading the diagrams on this page…
               </div>
             </div>
-          </>
+          </div>
         )}
         {!book && !busy && (
           <section className="empty">
@@ -811,19 +1271,6 @@ function App() {
         )}
         {page && !busy && (
           <>
-            <div className="page-hint">
-              <span className="live-dot" />
-              {page.boards.length
-                ? `${page.boards.length} living diagram${page.boards.length === 1 ? "" : "s"} on this page`
-                : "Reading page"}
-              {page.boards.some((d) => d.unread) &&
-                ` · ${page.boards.filter((d) => d.unread).length} to set by hand`}
-              <span className="hint-detail">
-                {page.boards.length
-                  ? "Drag a piece, or tap a piece and its destination."
-                  : "Use the arrows to keep reading."}
-              </span>
-            </div>
             {selecting && (
               <div
                 className="selection-toolbar"
@@ -850,7 +1297,7 @@ function App() {
                         document
                           .querySelector(".passage-panel")
                           ?.scrollIntoView({
-                            block: "center",
+                            block: "nearest",
                             behavior: "instant",
                           }),
                       );
@@ -882,61 +1329,57 @@ function App() {
                   alt={`Page ${index + 1} of ${book?.title}`}
                   draggable={false}
                 />
-                {page.boards.map((d, i) => (
-                  <React.Fragment key={d.id}>
-                    {expanded && active === d.id && (
-                      <div
-                        className="board-backdrop"
-                        onClick={() => setExpanded(false)}
-                      />
-                    )}
-                    <section
-                      className={`diagram ${active === d.id ? "is-active" : ""} ${expanded && active === d.id ? "is-expanded" : ""}`}
-                      aria-label={`Diagram ${i + 1}`}
-                      style={
-                        expanded && active === d.id
-                          ? undefined
-                          : {
-                              left: `${(d.rect[0] / page.width) * 100}%`,
-                              top: `${(d.rect[1] / page.height) * 100}%`,
-                              width: `${(d.rect[2] / page.width) * 100}%`,
-                              height: `${(d.rect[3] / page.height) * 100}%`,
-                            }
-                      }
-                      onPointerDownCapture={() => activate(d.id)}
-                    >
-                      <Board
-                        ref={(h) => {
-                          handles.current[d.id] = h;
-                        }}
-                        diagram={d}
-                        expanded={expanded && active === d.id}
-                        onActive={() => activate(d.id)}
-                        onStatus={(s) =>
-                          setStatuses((prev) => ({ ...prev, [d.id]: s }))
-                        }
-                        onUserMove={(path, startFen) =>
-                          recordMove(d, path, startFen)
-                        }
-                      />
-                      {expanded && active === d.id && (
-                        <EvaluationBar
-                          engine={engine}
-                          orientation={d.orientation}
-                        />
-                      )}
-                      {expanded && active === d.id && (
+                {page.boards.map((d, i) => {
+                  const place = {
+                    left: `${(d.rect[0] / page.width) * 100}%`,
+                    top: `${(d.rect[1] / page.height) * 100}%`,
+                    width: `${(d.rect[2] / page.width) * 100}%`,
+                    height: `${(d.rect[3] / page.height) * 100}%`,
+                  };
+                  const isPinned = pinned && active === d.id;
+                  return (
+                    <React.Fragment key={d.id}>
+                      {isPinned && (
                         <button
-                          className="close-expanded"
-                          aria-label="Return to page"
+                          type="button"
+                          className="diagram-placeholder"
+                          style={place}
+                          title="Put the board back on the page"
                           onClick={() => setExpanded(false)}
                         >
-                          Return to page ×
+                          <span>Playing in the panel</span>
                         </button>
                       )}
-                    </section>
-                  </React.Fragment>
-                ))}
+                      <section
+                        className={`diagram ${active === d.id ? "is-active" : ""} ${isPinned ? "is-expanded" : ""}`}
+                        aria-label={`Diagram ${i + 1}`}
+                        style={isPinned ? pinnedStyle(pinnedRect) : place}
+                        onPointerDownCapture={() => activate(d.id)}
+                      >
+                        <Board
+                          ref={(h) => {
+                            handles.current[d.id] = h;
+                          }}
+                          diagram={d}
+                          expanded={isPinned}
+                          onActive={() => activate(d.id)}
+                          onStatus={(s) =>
+                            setStatuses((prev) => ({ ...prev, [d.id]: s }))
+                          }
+                          onUserMove={(path, startFen) =>
+                            recordMove(d, path, startFen)
+                          }
+                        />
+                        {isPinned && (
+                          <EvaluationBar
+                            engine={engine}
+                            orientation={d.orientation}
+                          />
+                        )}
+                      </section>
+                    </React.Fragment>
+                  );
+                })}
                 <SourceSelection
                   width={page.width}
                   height={page.height}
@@ -953,334 +1396,48 @@ function App() {
                 />
               </div>
             </div>
-            <section
-              className={`study-bar ${active ? "is-docked" : ""} ${expanded ? "over-modal" : ""} ${(sourceOpen && parsed) || ownLine.length ? "has-line" : ""}`}
-              aria-label="Diagram controls"
-            >
-              {active ? (
-                <>
-                  <div className="study-summary">
-                    <strong>
-                      Diagram{" "}
-                      {page.boards.findIndex((d) => d.id === active) + 1}
-                      {activeDiagram?.unread
-                        ? " · Set the pieces"
-                        : activeDiagram?.needsReview
-                          ? " · Check the reading"
-                          : ""}
-                    </strong>
-                    <span role="status">
-                      {notice ||
-                        current?.message ||
-                        (activeDiagram?.turnSource === "unknown"
-                          ? "Check whose turn it is in the book."
-                          : "Explore the position")}
-                    </span>
-                    {saveNotice}
-                  </div>
-                  <div className="study-actions">
-                    <label className="turn-select">
-                      <span>First to move</span>
-                      <select
-                        aria-label="Side to move in the diagram"
-                        value={rootTurn}
-                        onChange={(e) =>
-                          changeTurn(e.target.value as "w" | "b")
-                        }
-                      >
-                        <option value="w">White</option>
-                        <option value="b">Black</option>
-                      </select>
-                    </label>
-                    <button
-                      disabled={!current?.canUndo}
-                      onClick={() => active && handles.current[active]?.undo()}
-                    >
-                      Undo
-                    </button>
-                    <button
-                      onClick={() => {
-                        if (active) handles.current[active]?.reset();
-                        if (!sourceOpen) setParsed(null);
-                      }}
-                    >
-                      Reset
-                    </button>
-                    <button onClick={() => setExpanded((x) => !x)}>
-                      {expanded ? "Shrink" : "Enlarge"}
-                    </button>
-                    <button
-                      type="button"
-                      className={
-                        activeDiagram?.unread || activeDiagram?.needsReview
-                          ? "needs-attention"
-                          : ""
-                      }
-                      onClick={() => {
-                        setEditing(active);
-                        setExpanded(false);
-                      }}
-                    >
-                      Correct position
-                    </button>
-                    <button
-                      className={lineOpen ? "selected" : ""}
-                      onClick={() => {
-                        setLineOpen((x) => !x);
-                        setSourceOpen(false);
-                        setSelecting(false);
-                        setRects([]);
-                        setSelectedLink(null);
-                        if (expanded) setExpanded(false);
-                      }}
-                    >
-                      Follow a line
-                    </button>
-                    <button
-                      type="button"
-                      className={sourceOpen ? "selected" : ""}
-                      onClick={newPassage}
-                    >
-                      Link passage
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="study-summary">
-                    <strong>Stay in the book.</strong>
-                    <span>Your printed diagrams are ready to play.</span>
-                  </div>
-                  <div className="diagram-choices">
-                    {page.boards.map((d, i) => (
-                      <button
-                        key={d.id}
-                        onClick={() => {
-                          setActive(d.id);
-                          setExpanded(true);
-                        }}
-                      >
-                        Explore diagram {i + 1}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-              {active && (
-                <EnginePanel
-                  engine={engine}
-                  onPlay={(uci, fen) => {
-                    const board = handles.current[active];
-                    if (board?.getFen() === fen) board.playUci(uci, true);
-                  }}
-                />
-              )}
-              {active && !!ownLine.length && (
-                <div
-                  className="study-line-navigation own-analysis"
-                  role="group"
-                  aria-label="Your analysis"
-                >
-                  <span className="analysis-label">Your analysis</span>
-                  <button type="button" onClick={() => playOwn([])}>
-                    Start
-                  </button>
-                  {moveButtons(ownLine, [], 0, playOwn)}
-                  {ownCurrent && (
-                    <button
-                      type="button"
-                      className="analysis-remove"
-                      title="Remove this move and everything after it"
-                      onClick={() => {
-                        const tree = removeBranch(ownTree!, ownCurrent.id);
-                        storeAnalysis(active, tree);
-                        handles.current[active]?.undo();
-                      }}
-                    >
-                      Remove {ownCurrent.san}
-                    </button>
-                  )}
-                </div>
-              )}
-              {sourceOpen && parsed && !!parsed.moves.length && (
-                <div
-                  className="study-line-navigation"
-                  role="group"
-                  aria-label="Linked move navigation"
-                >
-                  <button type="button" onClick={() => playSequence([])}>
-                    Start
-                  </button>
-                  {moveButtons(parsed.moves)}
-                </div>
-              )}
-            </section>
-            {active && lineOpen && !expanded && (
-              <form className="notation-panel" onSubmit={parseLine}>
-                <label htmlFor="notation">Follow the book’s moves</label>
-                <p>
-                  Choose whose turn it is, then paste a line in algebraic,
-                  figurine or English descriptive notation. Moves start from the
-                  current position.
-                </p>
-                <div className="notation-input">
-                  <textarea
-                    id="notation"
-                    rows={2}
-                    value={line}
-                    onChange={(e) => setLine(e.target.value)}
-                    placeholder="1. Kf2!  … or … 1. P-K4 P-K4 2. N-KB3"
-                    required
-                  />
-                  <button className="primary" type="submit">
-                    Read moves
-                  </button>
-                </div>
-                {lineError && <p role="alert">{lineError}</p>}
-                {parsed && (
-                  <div className="move-list">
-                    {moveButtons(parsed.moves)}
-                    {!parsed.moves.length && (
-                      <p>
-                        No verified moves found. Check the notation and starting
-                        position.
-                      </p>
-                    )}
-                  </div>
-                )}
-              </form>
-            )}
-            {active && sourceOpen && book && (
-              <PassagePanel
-                key={`${book.id}:${index}:${active}:${selectedLink?.id ?? passageVersion}`}
-                bookId={book.id}
-                boardPage={index}
-                sourcePage={index}
-                diagramId={active}
-                startFen={sourceStartFen}
-                rects={rects}
-                onRectsChange={setRects}
-                selecting={selecting}
-                onSelect={() => {
-                  setSelecting(true);
-                  requestAnimationFrame(() =>
-                    document
-                      .querySelector(".book-page")
-                      ?.scrollIntoView({ block: "start", behavior: "instant" }),
-                  );
-                }}
-                extractRequest={extractRequest}
-                settings={settings}
-                onSettings={() => setSettingsOpen(true)}
-                initialLink={selectedLink}
-                needsReview={
-                  !!selectedLink &&
-                  passageReview(selectedLink) === "position_changed"
-                }
-                pageImageUrl={page.imageUrl}
-                pageWidth={page.width}
-                pageHeight={page.height}
-                onPlay={playSequence}
-                boardPath={current?.path}
-                diagram={activeDiagram}
-                diagramNumber={
-                  page.boards.findIndex((d) => d.id === active) + 1
-                }
-                onDiagramChange={(updated) => {
-                  // The panel stays open and checks its reading again.
-                  setPage(
-                    (previous) =>
-                      previous && {
-                        ...previous,
-                        boards: previous.boards.map((d) =>
-                          d.id === updated.id ? { ...d, ...updated } : d,
-                        ),
-                      },
-                  );
-                  const fields = updated.fen.split(" ");
-                  if (fields.length >= 4) fields[3] = "-";
-                  setSourceStartFen(fields.join(" "));
-                  setNotice("Position saved. It will be used from now on.");
-                }}
-                onResult={(value) => {
-                  setParsed({
-                    ...value,
-                    diagramId: active,
-                    context: contextRef.current,
-                  });
-                  setLineError("");
-                }}
-                onInvalidate={() => setParsed(null)}
-                onSaved={(link) => {
-                  setSourceLinks((previous) => [
-                    ...previous.filter((item) => item.id !== link.id),
-                    link,
-                  ]);
-                  setSelectedLink((previous) =>
-                    previous?.id === link.id ? link : previous,
-                  );
-                }}
-                onClose={() => {
-                  setSourceOpen(false);
-                  setSelecting(false);
-                  setRects([]);
-                  setSelectedLink(null);
-                }}
-              >
-                {parsed && (
-                  <div className="move-list">{moveButtons(parsed.moves)}</div>
-                )}
-              </PassagePanel>
-            )}
-            {!!sourceLinks.length && (
-              <section className="saved-passages" aria-label="Saved passages">
-                <span>Linked passages on this page</span>
-                {sourceLinks.some(
-                  (link) => passageReview(link) === "unmatched",
-                ) && (
-                  <p>
-                    To recover an unmatched passage, select its diagram and link
-                    the highlighted text again.
-                  </p>
-                )}
-                <div>
-                  {sourceLinks.map((link, i) => (
-                    <button
-                      type="button"
-                      key={link.id}
-                      disabled={passageReview(link) === "unmatched"}
-                      onClick={() => openSource(link)}
-                    >
-                      Passage {i + 1}
-                      {passageReview(link) === "unmatched"
-                        ? " · Diagram unavailable"
-                        : passageReview(link) === "position_changed"
-                          ? " · Review needed"
-                          : ""}
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-            {!!recognitionNotes.length && (
-              <details className="recognition-notes">
-                <summary>About this page’s recognition</summary>
-                {recognitionNotes.map((w, i) => (
-                  <p key={i}>{w}</p>
-                ))}
-              </details>
-            )}
-            <p className="reader-footnote">
-              Try your own variations. Reset always brings back the printed
-              diagram.
-            </p>
           </>
         )}
+        {book && page && !busy && (
+          <PageTurn index={index} last={book.pageCount - 1} onPage={setIndex} />
+        )}
+        {book && page && !busy && overviewInFlow && (
+          <StudyPanel
+            layout={dock.layout}
+            floating={false}
+            pinned={false}
+            width={dock.width}
+            onWidth={dock.setWidth}
+            onSlot={() => {}}
+            label="This page"
+            head={idleHead}
+          >
+            {idleBody}
+          </StudyPanel>
+        )}
       </main>
-      <footer className="app-footer">
-        <span>Chess books, brought to life.</span>
-        <span>Chessleaf 0.1</span>
-      </footer>
+      {book && (side || (active && page)) && (
+        <StudyPanel
+          key={side ? "side" : "floating"}
+          layout={dock.layout}
+          floating
+          pinned={pinned}
+          width={dock.width}
+          onWidth={dock.setWidth}
+          onSlot={setSlot}
+          label={active ? "Diagram controls" : "This page"}
+          head={activeHead || idleHead}
+          actions={panelActions}
+        >
+          {activeBody || idleBody}
+        </StudyPanel>
+      )}
+      {!book && (
+        <footer className="app-footer">
+          <span>Chess books, brought to life.</span>
+          <span>Chessleaf 0.1</span>
+        </footer>
+      )}
       {editing && book && page?.boards.some((d) => d.id === editing) && (
         <PositionEditor
           bookId={book.id}

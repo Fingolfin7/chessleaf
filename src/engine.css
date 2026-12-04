@@ -1,17 +1,13 @@
-.study-bar:has(.engine-row) {
-  flex-wrap: wrap;
-}
 .engine-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 10px;
-  flex-basis: 100%;
   min-width: 0;
   font-size: 12px;
-  color: #637780;
-  border-top: 1px solid #d9e1e5;
-  padding-top: 8px;
+  color: var(--slate);
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
 }
 .engine-row button {
   font-size: 12px;
@@ -57,15 +53,7 @@
   top: 0;
   bottom: auto;
 }
-/* The panel measures the study bar, including wrapped controls and saved lines. */
-main.has-active-diagram:has(.engine-row) {
-  padding-bottom: calc(var(--study-bar) + 35px);
-}
 @media (max-width: 700px) {
-  .engine-row {
-    flex-basis: auto;
-    width: 100%;
-  }
   .engine-evaluation-bar {
     left: -16px;
     width: 6px;

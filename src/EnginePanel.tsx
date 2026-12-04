@@ -1,6 +1,5 @@
 import type { EngineView } from "./useEngine";
 import type { EngineScore } from "./engine";
-import { useLayoutEffect, useRef } from "react";
 import "./engine.css";
 
 export function formatScore(score: EngineScore) {
@@ -18,29 +17,8 @@ export function EnginePanel({
 }) {
   const { info, phase } = engine;
   const first = info?.line[0];
-  const root = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const bar = root.current?.closest<HTMLElement>(".study-bar");
-    const main = bar?.closest("main");
-    if (!bar || !main) return;
-    const previous = main.style.getPropertyValue("--study-bar");
-    const measure = () =>
-      main.style.setProperty(
-        "--study-bar",
-        `${bar.getBoundingClientRect().height + 20}px`,
-      );
-    const observer = new ResizeObserver(measure);
-    observer.observe(bar);
-    measure();
-    return () => {
-      observer.disconnect();
-      if (previous) main.style.setProperty("--study-bar", previous);
-      else main.style.removeProperty("--study-bar");
-    };
-  }, []);
   return (
     <div
-      ref={root}
       className="engine-row"
       role="group"
       aria-label="Engine second opinion"

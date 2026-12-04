@@ -155,7 +155,7 @@ export function PassagePanel(props: Props) {
       setResult(value);
       if (value.transcript !== undefined) setText(value.transcript);
       props.onResult(value);
-      panel.current?.scrollIntoView({ block: "center", behavior: "instant" });
+      panel.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
     } catch (e) {
       if (seq === sequence.current && (e as Error).name !== "AbortError")
         setError((e as Error).message);
