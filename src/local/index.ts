@@ -5,11 +5,11 @@
 import { Engine } from "../engine/client";
 import { LocalLibrary } from "./library";
 import { createRouter, installFetch, type Route } from "./router";
+import { passageRoutes } from "./passages";
 import { OpfsStore, type Store } from "./store";
 import { SyncService, tauriSyncPlatform } from "./syncService";
 
 export { isLocalApp } from "./mode";
-export { passageRoutes } from "./passages";
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 let library: LocalLibrary | null = null;
@@ -19,7 +19,10 @@ export async function startLocalLibrary(extraRoutes: (library: LocalLibrary, sto
   store = inTauri ? new (await import("./tauriStore")).TauriStore() : new OpfsStore();
   library = new LocalLibrary(store, new Engine());
   const sync = new SyncService(store, inTauri ? await tauriSyncPlatform() : { canHost: false });
-  installFetch(createRouter(library, store, [...extraRoutes(library, store), ...sync.routes()]));
+  // In the app, AI requests go out through Tauri and credentials stay in protected storage.
+  const ai = inTauri ? await import("./tauriPlatform") : null;
+  const passages = passageRoutes(library, store, ai ? { httpFetch: ai.tauriHttpFetch, secrets: ai.tauriSecrets } : {});
+  installFetch(createRouter(library, store, [...passages, ...extraRoutes(library, store), ...sync.routes()]));
   void sync.start();
   return library;
 }

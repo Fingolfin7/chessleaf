@@ -5,7 +5,7 @@ description = "Play the diagrams in your chess books"
 authors = ["Chessleaf"]
 license = "AGPL-3.0-or-later"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.94"
 
 [lib]
 name = "chessleaf_lib"
@@ -24,3 +24,7 @@ tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
 tiny_http = "0.12"
 sha2 = "0.10"
+tauri-plugin-http = "2.10"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }

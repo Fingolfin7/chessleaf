@@ -1,8 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The reader's own library folder, and choosing books to import",
-  "windows": ["main"],
+  "description": "The reader's own library folder, choosing books to import, and the optional AI service",
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "dialog:allow-open",
@@ -13,7 +15,28 @@
     "fs:allow-stat",
     {
       "identifier": "fs:scope",
-      "allow": [{ "path": "$APPDATA" }, { "path": "$APPDATA/**" }]
+      "allow": [
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$APPDATA/**"
+        }
+      ]
+    },
+    {
+      "identifier": "http:default",
+      "allow": [
+        {
+          "url": "https://api.openai.com/*"
+        },
+        {
+          "url": "https://auth.openai.com/*"
+        },
+        {
+          "url": "https://chatgpt.com/*"
+        }
+      ]
     }
   ]
 }
