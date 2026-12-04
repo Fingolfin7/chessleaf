@@ -1120,7 +1120,7 @@ function App() {
                   {d.unread
                     ? " · set by hand"
                     : d.needsReview
-                      ? " · check"
+                      ? " · check the reading"
                       : ""}
                 </span>
               </button>
