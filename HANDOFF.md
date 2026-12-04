@@ -1,6 +1,6 @@
 # Current development checkpoint
 
-Updated 2026-11-15. This file records the model-assisted linking iteration following the first working prototype. The latest state is in the last "Session checkpoint" section; earlier sections are history.
+Updated 2026-12-04. The last "Session checkpoint" section records the current app build. Earlier sections are historical.
 
 ## Product goal
 
@@ -190,7 +190,7 @@ The user decided (see `docs/local-first-plan.md`) to replace the hosted web app 
 - `src/local/syncService.ts` + `src/LibrarySync.tsx` (Settings): the computer shows address and a 12-letter code; the phone pairs once, syncs on opening and with "Sync now". Device settings live in `private/sync.json` and never sync.
 - Tests: `npx tsx --test tests/unit/sync.test.ts` (merge, tombstones, last change wins, damaged files, pairing over a fake network).
 
-## Local development
+## Historical local development (Python server)
 
 Checkout: `C:\Users\mushu\Documents\Programming\TS\chessleaf`
 
@@ -203,3 +203,10 @@ Run `.\.venv\Scripts\python -m pytest -q` and `npm run build`. Browser configs c
 Dependencies changed: `opencv-python` replaces `opencv-python-headless` to match RapidOCR requirements. Both should not be installed simultaneously. Runtime now also needs `httpx`, `cryptography`, and `rapidocr_onnxruntime`.
 
 Session pairing token and provider credentials are private, never log or commit them. All auth tests use synthetic credentials. Existing source repo is private: https://github.com/Fingolfin7/chessleaf .
+
+## Session checkpoint, 2026-12-04: app-only build
+
+- Removed the Python server and tests, its comparison and association utilities, deployment configuration and launchers, and the hosted account, device-session and PWA/offline download code. The React Native prototype stays in `android-app/`.
+- The React reader always starts its on-device library. AI settings use local routes directly and keep the Tauri-backed credential storage. Wi-Fi library sync still uses its own device pairing code.
+- The book engine waits for its worker to finish initialization before sending an import or page request. This prevents a cold-start import from waiting indefinitely.
+- After `npm ci`, use `npm run app` for Windows development, `npm run app:build` for the Windows installer, or `npm run app:android` for the APK. Both installers use `npm run build` and `dist/`. `npm run dev` uses OPFS in a browser for development and Playwright. See the README for Android environment variables and verification commands.

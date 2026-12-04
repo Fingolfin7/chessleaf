@@ -8,7 +8,10 @@ What was built differs from the plan below in these ways (details in `HANDOFF.md
 - **Nothing to migrate.** The only reader was testing, so export and import of hosted libraries are dropped.
 - **Sync on home Wi-Fi.** The computer listens while phone sync is on; the phone enters its address and a 12-letter code once (no QR or PeerJS yet). Later change wins per record (a book's progress, one corrected diagram, one diagram's analysis, one saved passage), with deletions kept as tombstones. Conflicting corrections are not yet kept side by side.
 - **Books copy automatically** during sync, checked against their hash, rather than on request. A per-book "Download from device" choice is still open if phone storage needs it.
-- **Still open:** timing on a physical phone, MOBI testing, QR pairing, keeping both sides of a conflict, and removing the server, Django and hosting once the passage and AI port lands.
+- **App build only.** The on-device passage and AI port replaced the remaining Python routes. The hosted service, web installation paths, and Python tooling were removed from the checkout.
+- **Still open:** timing on a physical phone, MOBI testing, QR pairing, and keeping both sides of a conflict.
+
+The plan below records the original design. See the [README](../README.md) for current build and sync instructions.
 
 ## The experience
 

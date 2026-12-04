@@ -19,14 +19,7 @@ import {
 import { useAnalysisSaves } from "./analysisSaves";
 import "./style.css";
 import { Settings } from "./Settings";
-import {
-  capturePairingFragment,
-  localSettings,
-  sessionRequest,
-  isLocalDesktop,
-  storedSession,
-  type AISettings,
-} from "./ai";
+import { localSettings, readJSON, type AISettings } from "./ai";
 import {
   SourceSelection,
   type SourceRect,
@@ -39,24 +32,10 @@ import { PositionEditor } from "./PositionEditor";
 import { Library, type LibraryBook } from "./Library";
 import { useEngine } from "./useEngine";
 import { EnginePanel, EvaluationBar } from "./EnginePanel";
-import { registerPwa } from "./pwa";
-import { LibraryConnection } from "./PwaControls";
-import { OfflineDownload } from "./OfflineDownload";
 import { PageNavigation } from "./PageNavigation";
 import type { ReaderPage as Page } from "./readerPage";
-import {
-  apiFetch,
-  currentAccount,
-  initializeHosting,
-  isHostedLibrary,
-  storageKey,
-} from "./hosting";
-import { isLocalApp } from "./local/mode";
+import { localPagePicture, startLocalLibrary } from "./local";
 import { LIBRARY_CHANGED } from "./LibrarySync";
-/** The on-device library, loaded only in the installed app. */
-const local = () => import("./local");
-
-if (!isLocalApp) registerPwa();
 
 type Book = LibraryBook;
 type Move = LineMove;
@@ -66,12 +45,6 @@ type ParsedLine = InterpretedLine & {
   /** Moves already on the board when a pasted line was read. */
   lead?: { rootFen: string; moves: PathMove[] };
 };
-/** The printed page alone, drawn without reading its diagrams. */
-function pageImageUrl(bookId: string, index: number): string | Promise<string> {
-  if (isLocalApp) return local().then((m) => m.localPagePicture(bookId, index));
-  const account = currentAccount();
-  return `/api/books/${bookId}/pages/${index}/image${account ? `?account=${encodeURIComponent(account.id)}` : ""}`;
-}
 /** The page picture's address once it is known. */
 function usePagePicture(bookId: string | undefined, index: number) {
   const [url, setUrl] = useState<string | undefined>();
@@ -79,7 +52,7 @@ function usePagePicture(bookId: string | undefined, index: number) {
     setUrl(undefined);
     if (!bookId) return;
     let current = true;
-    Promise.resolve(pageImageUrl(bookId, index))
+    localPagePicture(bookId, index)
       .then((value) => current && setUrl(value))
       .catch(() => {
         /* The page record reports a page that cannot be drawn. */
@@ -105,7 +78,7 @@ function preloadImage(url: string | Promise<string>) {
     });
 }
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await apiFetch(url, init);
+  const res = await fetch(url, init);
   if (!res.ok) {
     let detail = "";
     try {
@@ -230,21 +203,9 @@ function App() {
     ...new Set(page?.boards.flatMap((d) => d.warnings ?? []) ?? []),
   ];
   function openBook(next: Book) {
-    localStorage.setItem(storageKey("chessleaf:lastBook"), next.id);
+    localStorage.setItem("chessleaf:lastBook", next.id);
     setBook(next);
-    let saved = Number(
-      localStorage.getItem(storageKey(`chessleaf:${next.id}`)),
-    );
-    // The library keeps the reading place when it can share it with other devices.
-    setIndex(
-      !isHostedLibrary() &&
-        !isLocalApp &&
-        localStorage.getItem(storageKey(`chessleaf:${next.id}`)) !== null &&
-        saved >= 0 &&
-        saved < next.pageCount
-        ? saved
-        : (next.initialPage ?? 0),
-    );
+    setIndex(next.initialPage ?? 0);
     setError("");
   }
   function activate(id: string) {
@@ -295,7 +256,7 @@ function App() {
     let next: Page["boards"][number] | null = null;
     setNotice("");
     try {
-      const response = await apiFetch(`/api/books/${book.id}/diagrams/${id}`, {
+      const response = await fetch(`/api/books/${book.id}/diagrams/${id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ turn }),
@@ -327,7 +288,7 @@ function App() {
     setParsed(null);
   }
   useEffect(() => {
-    const last = localStorage.getItem(storageKey("chessleaf:lastBook"));
+    const last = localStorage.getItem("chessleaf:lastBook");
     (last
       ? request<Book | null>(`/api/books/${last}`).catch(() =>
           request<Book | null>("/api/book"),
@@ -385,18 +346,14 @@ function App() {
         setAnalysis(analysisSaves.merge(book.id, index, initial));
         pageAspect.current = `${p.width}/${p.height}`;
         setPage(p);
-        localStorage.setItem(storageKey(`chessleaf:${book.id}`), String(index));
-        if (isHostedLibrary() || isLocalApp) {
-          void request(`/api/books/${book.id}/progress`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ page: index }),
-          }).catch(() =>
-            setNotice(
-              "Your place is saved on this device. Reopen this page online to sync it.",
-            ),
-          );
-        }
+        void request(`/api/books/${book.id}/progress`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ page: index }),
+        }).catch(() => {
+          if (!controller.signal.aborted)
+            setNotice("Could not save your reading place. Reopen this page to try again.");
+        });
       })
       .catch((e) => {
         if (e.name !== "AbortError") setError(e.message);
@@ -506,7 +463,7 @@ function App() {
   useEffect(() => {
     if (!book) return;
     // The printed page is drawn quickly; show it while its diagrams are read.
-    preloadImage(pageImageUrl(book.id, index));
+    preloadImage(localPagePicture(book.id, index));
   }, [book, index]);
   useEffect(() => {
     if (!book || !page) return;
@@ -520,7 +477,7 @@ function App() {
         if (neighbour < 0 || neighbour >= book.pageCount) continue;
         const key = `${book.id}:${neighbour}`;
         if (prefetched.current.has(key)) continue;
-        preloadImage(pageImageUrl(book.id, neighbour));
+        preloadImage(localPagePicture(book.id, neighbour));
         const ahead = request<Page>(`/api/books/${book.id}/pages/${neighbour}`);
         ahead
           .then((p) => {
@@ -588,10 +545,9 @@ function App() {
   }
   function newPassage() {
     if (!active) return;
-    if (isLocalDesktop() || isHostedLibrary() || storedSession())
-      sessionRequest<AISettings>("/api/ai/settings")
-        .then(setSettings)
-        .catch(() => {});
+    readJSON<AISettings>("/api/ai/settings")
+      .then(setSettings)
+      .catch(() => {});
     const fields = (activeDiagram?.fen ?? "").split(" ");
     if (fields.length >= 4) fields[3] = "-";
     setSourceStartFen(fields.join(" "));
@@ -615,10 +571,9 @@ function App() {
     if (!book || passageReview(link) === "unmatched") return;
     const diagram = page!.boards.find((item) => item.id === link.diagramId)!;
     const needsReview = passageReview(link) === "position_changed";
-    if (isLocalDesktop() || isHostedLibrary() || storedSession())
-      sessionRequest<AISettings>("/api/ai/settings")
-        .then(setSettings)
-        .catch(() => {});
+    readJSON<AISettings>("/api/ai/settings")
+      .then(setSettings)
+      .catch(() => {});
     setActive(link.diagramId);
     setSelectedLink(link);
     setRects(link.rects);
@@ -724,7 +679,13 @@ function App() {
             Settings
           </button>
           {library.length > 0 && (
-            <button type="button" onClick={() => setLibraryOpen(true)}>
+            <button
+              type="button"
+              onClick={() => {
+                refreshLibrary();
+                setLibraryOpen(true);
+              }}
+            >
               Your books
             </button>
           )}
@@ -758,9 +719,6 @@ function App() {
               onPage={setIndex}
             />
           </section>
-        )}
-        {book && !isLocalApp && (
-          <OfflineDownload key={book.id} book={book} index={index} />
         )}
         {error && (
           <div className="error" role="alert">
@@ -1352,14 +1310,6 @@ function App() {
     </div>
   );
 }
-void (isLocalApp ? local().then((m) => m.startLocalLibrary()) : Promise.resolve())
-  .then(() => initializeHosting())
-  .then((connected) => {
-    capturePairingFragment();
-    createRoot(document.getElementById("root")!).render(
-      <>
-        {(connected || isLocalApp || !import.meta.env.PROD) && <App />}
-        {!isLocalApp && <LibraryConnection initialOffline={!connected} />}
-      </>,
-    );
-  });
+void startLocalLibrary().then(() => {
+  createRoot(document.getElementById("root")!).render(<App />);
+});

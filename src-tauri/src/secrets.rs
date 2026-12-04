@@ -1,8 +1,7 @@
 //! Keys and logins for the optional AI service, kept on this device only.
 //!
-//! On Windows they are encrypted for the signed-in user with DPAPI, as the
-//! Python server did. On Android they stay in the app's private storage,
-//! which other apps cannot read.
+//! Windows encrypts them with DPAPI for the signed-in user.
+//! On Android they stay in the app's private storage.
 
 use std::fs;
 use std::path::PathBuf;

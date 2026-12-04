@@ -15,12 +15,20 @@ type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => vo
 
 export class Engine {
   private worker: Worker;
+  private readonly ready: Promise<void>;
+  private failure: EngineError | undefined;
   private next = 1;
   private pending = new Map<number, Pending>();
 
   constructor() {
+    let markReady!: () => void;
+    this.ready = new Promise((resolve) => { markReady = resolve; });
     this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-    this.worker.onmessage = (event: MessageEvent<{ id: number; result?: unknown; error?: string; known?: boolean }>) => {
+    this.worker.onmessage = (event: MessageEvent<{ ready: true } | { id: number; result?: unknown; error?: string; known?: boolean }>) => {
+      if ("ready" in event.data) {
+        markReady();
+        return;
+      }
       const { id, result, error, known } = event.data;
       const waiting = this.pending.get(id);
       if (!waiting) return;
@@ -30,12 +38,17 @@ export class Engine {
     };
     this.worker.onerror = (event) => {
       const failure = new EngineError(`The engine stopped: ${event.message}`, false);
+      this.failure = failure;
+      markReady();
       for (const waiting of this.pending.values()) waiting.reject(failure);
       this.pending.clear();
     };
   }
 
-  call<T extends Request>(request: T, transfer: Transferable[] = []): Promise<Responses[T["type"]]> {
+  async call<T extends Request>(request: T, transfer: Transferable[] = []): Promise<Responses[T["type"]]> {
+    // MuPDF initializes asynchronously before the worker installs its listener.
+    await this.ready;
+    if (this.failure) throw this.failure;
     const id = this.next++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });

@@ -1,9 +1,0 @@
-{% extends "allauth/layouts/base.html" %}
-{% block head_title %}Create your account{% endblock %}
-{% block content %}<h1>A place for your books.</h1><p>Create your account. Your books, analysis and model connections stay private to you.</p>
-{% include "account/providers.html" %}
-<form method="post" action="{% url 'account_signup' %}">{% csrf_token %}{{ form.non_field_errors }}
-{% for field in form %}<p>{{ field.label_tag }}{{ field }}{{ field.errors }}{% if field.help_text %}<small>{{ field.help_text|safe }}</small>{% endif %}</p>{% endfor %}
-{{ redirect_field }}<button type="submit">Create account</button></form>
-<p class="secondary">Already have an account? <a href="{% url 'account_login' %}">Sign in</a>.</p>
-{% endblock %}

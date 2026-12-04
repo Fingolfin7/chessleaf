@@ -1,7 +1,4 @@
-/**
- * The reader's /api requests, answered on the device. The routes and
- * responses match the server the reader was written against.
- */
+/** The reader's /api requests, answered on the device. */
 import { ApiError, type LocalLibrary } from "./library";
 import type { Store } from "./store";
 
@@ -24,9 +21,7 @@ const BOOK = "([a-f0-9]{20})";
 export function libraryRoutes(library: LocalLibrary): Route[] {
   const reading = <T>(work: () => Promise<T>) => library.reading(work);
   return [
-    ["GET", /^\/api\/health$/, async () => ({ status: "ok", app: "Chessleaf" })],
-    ["GET", /^\/api\/library\/config$/, async () => ({ hosted: false, accounts: false, local: true, authenticated: true })],
-    ["GET", /^\/api\/book$/, async () => library.demoBook()],
+    ["GET", /^\/api\/book$/, async () => library.mostRecentBook()],
     ["GET", /^\/api\/books$/, async () => ({ books: await library.listBooks() })],
     [
       "POST",

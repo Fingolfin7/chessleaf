@@ -31,15 +31,12 @@ function readState(secrets: ReturnType<typeof fakeSecrets>) {
   return { name, state: JSON.parse(raw) };
 }
 
-test("app bootstrap and settings expose connection flags without exposing secrets", async () => {
+test("on-device settings expose connection flags without exposing secrets", async () => {
   const c = connection();
-  const session = await c.request("/session");
-  assert.equal(session.status, 200);
-  assert.equal(session.headers.get("Cache-Control"), "no-store");
-  const { sessionToken } = await session.json();
-  assert.match(sessionToken, /^[\w-]{32,}$/);
-  assert.equal((await (await c.request("/session")).json()).sessionToken, sessionToken);
-  assert.deepEqual(await (await c.request("/settings")).json(),
+  const settings = await c.request("/settings");
+  assert.equal(settings.status, 200);
+  assert.equal(settings.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await settings.json(),
     { provider: "local", model: DEFAULT_MODEL, hasApiKey: false, hasCodexLogin: false });
   const updated = await c.request("/settings", "PUT", { provider: "api", apiKey: " fake-key " });
   assert.equal(updated.status, 200);

@@ -66,7 +66,7 @@ export class ChessleafApi {
       throw new Error("Sign-in to a hosted Chessleaf library requires HTTPS.");
   }
 
-  /** Sign in through the same Django/allauth password form as the hosted website.
+  /** Sign in through the legacy hosted library's password form.
    * React Native Android's NetworkingModule stores Set-Cookie cookies in its
    * CookieManager when requests use credentials: "include" (kept below).
    */

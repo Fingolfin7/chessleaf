@@ -1,17 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  type AISettings,
-  localSettings,
-  isLocalDesktop,
-  sessionRequest,
-  setSession,
-  storedSession,
-} from "./ai";
+import { type AISettings, localSettings, readJSON } from "./ai";
 import "./settings.css";
-import { InstallChessleaf } from "./PwaControls";
-import { isLocalApp } from "./local/mode";
 import { LibrarySync } from "./LibrarySync";
-import { isHostedLibrary, currentAccount } from "./hosting";
 
 type Login = {
   loginId: string;
@@ -28,9 +18,7 @@ export function Settings({
   onChange: (settings: AISettings) => void;
 }) {
   const [settings, setSettings] = useState<AISettings>(localSettings);
-  const [key, setKey] = useState(""),
-    [pairToken, setPairToken] = useState(""),
-    [pairCode, setPairCode] = useState("");
+  const [key, setKey] = useState("");
   const [login, setLogin] = useState<Login | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -41,7 +29,7 @@ export function Settings({
     // A choice made while saved settings are still loading must survive them.
     chosen = useRef(false);
   async function refresh(keepSelection = false) {
-    const value = await sessionRequest<AISettings>("/api/ai/settings");
+    const value = await readJSON<AISettings>("/api/ai/settings");
     if (alive.current) {
       setSettings((previous) =>
         keepSelection || chosen.current
@@ -49,19 +37,16 @@ export function Settings({
           : value,
       );
       onChange(value);
-      if (isLocalDesktop() && !isLocalApp) setPairCode(storedSession());
     }
   }
   useEffect(() => {
     alive.current = true;
     const previous = document.activeElement as HTMLElement | null;
     close.current?.focus();
-    if (isLocalDesktop() || isHostedLibrary() || storedSession()) {
-      setBusy(true);
-      refresh()
-        .catch((e) => setError(e.message))
-        .finally(() => setBusy(false));
-    }
+    setBusy(true);
+    refresh()
+      .catch((e) => setError(e.message))
+      .finally(() => setBusy(false));
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
@@ -131,33 +116,7 @@ export function Settings({
             ×
           </button>
         </header>
-        {!isLocalApp && <InstallChessleaf />}
-        {isLocalApp && <LibrarySync />}
-        {isHostedLibrary() && (
-          <section className="settings-section">
-            {currentAccount() && (
-              <p>
-                Signed in as <strong>{currentAccount()!.username}</strong>.{" "}
-                <a href="/api/accounts/profile/">Manage your account</a>
-              </p>
-            )}
-            <p>
-              Your books, saved analysis and reading place are shared with
-              devices signed in to this library. Reopen a book to pick up saved
-              changes.
-            </p>
-            <form
-              action={
-                currentAccount()
-                  ? `/logout?account=${currentAccount()!.id}`
-                  : "/logout"
-              }
-              method="post"
-            >
-              <button type="submit">Sign out of library</button>
-            </form>
-          </section>
-        )}
+        <LibrarySync />
         {error && (
           <p className="settings-error" role="alert">
             {error}
@@ -168,46 +127,11 @@ export function Settings({
             {notice}
           </p>
         )}
-        {!isLocalApp && !isLocalDesktop() && !isHostedLibrary() && (
-          <section className="settings-section">
-            <h3>Connect this device</h3>
-            <p>
-              Copy the pairing code from Chessleaf’s Settings on the computer
-              hosting your books.
-            </p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                action(async () => {
-                  setSession(pairToken);
-                  await refresh();
-                  setPairToken("");
-                  setNotice("This device is connected.");
-                });
-              }}
-            >
-              <label>
-                Pairing code
-                <input
-                  aria-label="Pairing code"
-                  type="password"
-                  autoComplete="off"
-                  value={pairToken}
-                  onChange={(e) => setPairToken(e.target.value)}
-                  required
-                />
-              </label>
-              <button type="submit" disabled={busy}>
-                Connect device
-              </button>
-            </form>
-          </section>
-        )}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             action(async () => {
-              const next = await sessionRequest<AISettings>(
+              const next = await readJSON<AISettings>(
                 "/api/ai/settings",
                 {
                   method: "PUT",
@@ -246,9 +170,9 @@ export function Settings({
               </select>
             </label>
             <p>
-              Connected models read the selected images and text directly. Local
-              OCR and notation recognition are available as a backup. Model
-              requests start only when you choose to read a passage.
+              Local reading uses the book’s text layer or notation you enter.
+              When you choose to use a model, Chessleaf sends the selected
+              passage and starting position to your provider.
             </p>
             {settings.provider !== "local" && (
               <label>
@@ -291,8 +215,8 @@ export function Settings({
                 </label>
                 <p>
                   {settings.hasApiKey
-                    ? "An API key is saved on the host computer."
-                    : "The key will be stored on the host computer."}
+                    ? "An API key is saved on this device."
+                    : "The key will be stored on this device."}
                 </p>
                 {settings.hasApiKey && (
                   <button
@@ -300,7 +224,7 @@ export function Settings({
                     disabled={busy}
                     onClick={() =>
                       action(async () => {
-                        const value = await sessionRequest<AISettings>(
+                        const value = await readJSON<AISettings>(
                           "/api/ai/settings",
                           {
                             method: "PUT",
@@ -329,7 +253,7 @@ export function Settings({
                 <p>
                   {settings.hasCodexLogin
                     ? "Codex is connected."
-                    : "Connect a Codex account on the host computer."}
+                    : "Connect your ChatGPT account to use Codex on this device."}
                 </p>
                 {!settings.hasCodexLogin && !login && (
                   <button
@@ -337,7 +261,7 @@ export function Settings({
                     disabled={busy}
                     onClick={() =>
                       action(async () => {
-                        const value = await sessionRequest<Login>(
+                        const value = await readJSON<Login>(
                           "/api/ai/auth/start",
                           { method: "POST" },
                         );
@@ -368,7 +292,7 @@ export function Settings({
                       disabled={busy}
                       onClick={() =>
                         action(async () => {
-                          const result = await sessionRequest<{
+                          const result = await readJSON<{
                             status: string;
                           }>("/api/ai/auth/poll", {
                             method: "POST",
@@ -405,7 +329,7 @@ export function Settings({
                     disabled={busy}
                     onClick={() =>
                       action(async () => {
-                        await sessionRequest("/api/ai/auth/disconnect", {
+                        await readJSON("/api/ai/auth/disconnect", {
                           method: "POST",
                         });
                         await refresh();
@@ -427,37 +351,6 @@ export function Settings({
             Save settings
           </button>
         </form>
-        {isLocalDesktop() && pairCode && (
-          <details className="settings-section">
-            <summary>Connect a phone</summary>
-            <p>
-              Open Chessleaf’s network address on your phone, then enter this
-              code in Settings. Treat this code like access to your model
-              settings.
-            </p>
-            <label>
-              Device pairing code
-              <input
-                aria-label="Device pairing code"
-                type="password"
-                readOnly
-                value={pairCode}
-                onFocus={(e) => e.currentTarget.select()}
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() =>
-                action(async () => {
-                  await navigator.clipboard.writeText(pairCode);
-                  setNotice("Pairing code copied.");
-                })
-              }
-            >
-              Copy pairing code
-            </button>
-          </details>
-        )}
       </div>
     </div>
   );

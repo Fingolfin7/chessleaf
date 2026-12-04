@@ -12,7 +12,7 @@ export default defineConfig({
     channel: "chrome",
   },
   webServer: {
-    command: `npm run dev -- --port ${port}`,
+    command: `npm run dev -- --host 127.0.0.1 --port ${port}`,
     url: `http://127.0.0.1:${port}/tests/board-harness.html`,
     reuseExistingServer: true,
   },

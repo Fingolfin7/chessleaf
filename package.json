@@ -5,16 +5,14 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
-    "build": "tsc -b && vite build --manifest && node scripts/build-pwa.mjs",
-    "test:e2e": "playwright test --config playwright.board.config.ts && playwright test --config playwright.reader.config.ts",
-    "dev:app": "vite --config vite.app.config.ts",
-    "build:app": "tsc -b && vite build --config vite.app.config.ts",
+    "dev": "vite",
+    "build": "tsc -b && vite build",
     "app": "tauri dev",
     "app:build": "tauri build",
-    "tauri": "tauri",
     "app:android": "tauri android build --apk",
-    "test:unit": "tsx --test \"tests/unit/*.test.ts\""
+    "test:unit": "tsx --test \"tests/unit/*.test.ts\"",
+    "test:e2e": "playwright test --config playwright.board.config.ts && playwright test --config playwright.reader.config.ts",
+    "tauri": "tauri"
   },
   "dependencies": {
     "@scoriiu/fenshot": "0.1.5",

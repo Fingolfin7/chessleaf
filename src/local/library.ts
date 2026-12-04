@@ -1,8 +1,4 @@
-/**
- * The local library: what server/app.py, diagram_ids.py and diagrams.py did,
- * on the reader's own device. Books, page readings, artwork, corrections and
- * analysis are kept in the same files and formats the server used.
- */
+/** Books, page readings, artwork, corrections and analysis on this device. */
 import { Chess } from "chess.js";
 import type { Engine } from "../engine/client";
 import { EngineError } from "../engine/client";
@@ -90,7 +86,7 @@ export class LocalLibrary {
     private readonly engine: Engine,
   ) {}
 
-  /** Asset paths in page records, as the server wrote them. */
+  /** Asset paths in the stored page records. */
   assetPrefix(bookId: string) {
     return `/api/books/${bookId}/assets/`;
   }
@@ -200,7 +196,7 @@ export class LocalLibrary {
     return books.sort((a, b) => b.opened - a.opened);
   }
 
-  async demoBook(): Promise<LibraryBook | null> {
+  async mostRecentBook(): Promise<LibraryBook | null> {
     return (await this.listBooks())[0] ?? null;
   }
 
