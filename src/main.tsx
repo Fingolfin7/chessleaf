@@ -1344,7 +1344,7 @@ function App() {
     </div>
   );
 }
-void (isLocalApp ? local().then((m) => m.startLocalLibrary()) : Promise.resolve())
+void (isLocalApp ? local().then((m) => m.startLocalLibrary(m.passageRoutes)) : Promise.resolve())
   .then(() => initializeHosting())
   .then((connected) => {
     capturePairingFragment();

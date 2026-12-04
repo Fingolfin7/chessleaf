@@ -1,4 +1,5 @@
 import { apiFetch, currentAccount, isHostedLibrary, storageKey } from "./hosting";
+import { isLocalApp } from "./local/mode";
 export type AIProvider = "local" | "api" | "codex";
 export type AISettings = {
   provider: AIProvider;
@@ -14,7 +15,7 @@ export const localSettings: AISettings = {
 };
 const sessionKey = "chessleaf:session";
 export const isLocalDesktop = () =>
-  ["localhost", "127.0.0.1", "[::1]", "::1"].includes(location.hostname);
+  isLocalApp || ["localhost", "127.0.0.1", "[::1]", "::1"].includes(location.hostname);
 
 export function capturePairingFragment() {
   const fragment = new URLSearchParams(location.hash.slice(1));
