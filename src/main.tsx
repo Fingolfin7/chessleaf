@@ -51,8 +51,11 @@ import {
   isHostedLibrary,
   storageKey,
 } from "./hosting";
+import { isLocalApp } from "./local/mode";
+/** The on-device library, loaded only in the installed app. */
+const local = () => import("./local");
 
-registerPwa();
+if (!isLocalApp) registerPwa();
 
 type Book = LibraryBook;
 type Move = LineMove;
@@ -62,18 +65,43 @@ type ParsedLine = InterpretedLine & {
   /** Moves already on the board when a pasted line was read. */
   lead?: { rootFen: string; moves: PathMove[] };
 };
-/** The printed page alone, which the server draws without reading its diagrams. */
-function pageImageUrl(bookId: string, index: number) {
+/** The printed page alone, drawn without reading its diagrams. */
+function pageImageUrl(bookId: string, index: number): string | Promise<string> {
+  if (isLocalApp) return local().then((m) => m.localPagePicture(bookId, index));
   const account = currentAccount();
   return `/api/books/${bookId}/pages/${index}/image${account ? `?account=${encodeURIComponent(account.id)}` : ""}`;
+}
+/** The page picture's address once it is known. */
+function usePagePicture(bookId: string | undefined, index: number) {
+  const [url, setUrl] = useState<string | undefined>();
+  useEffect(() => {
+    setUrl(undefined);
+    if (!bookId) return;
+    let current = true;
+    Promise.resolve(pageImageUrl(bookId, index))
+      .then((value) => current && setUrl(value))
+      .catch(() => {
+        /* The page record reports a page that cannot be drawn. */
+      });
+    return () => {
+      current = false;
+    };
+  }, [bookId, index]);
+  return url;
 }
 /** Neighbouring pages fetched ahead, kept briefly so a turn shows at once. */
 const PREFETCH_LIFETIME = 60_000;
 type Prefetched = { at: number; page: Promise<Page> };
-function preloadImage(url: string) {
-  const image = new Image();
-  image.decoding = "async";
-  image.src = url;
+function preloadImage(url: string | Promise<string>) {
+  void Promise.resolve(url)
+    .then((src) => {
+      const image = new Image();
+      image.decoding = "async";
+      image.src = src;
+    })
+    .catch(() => {
+      /* Only a head start; the page itself reports problems. */
+    });
 }
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(url, init);
@@ -109,6 +137,7 @@ function App() {
   const [sourceStartFen, setSourceStartFen] = useState(""),
     [extractRequest, setExtractRequest] = useState(0),
     [passageVersion, setPassageVersion] = useState(0);
+  const picture = usePagePicture(book?.id, index);
   const [analysis, setAnalysis] = useState<SavedAnalysis>({}),
     [notice, setNotice] = useState(""),
     [editing, setEditing] = useState<string | null>(null),
@@ -722,7 +751,9 @@ function App() {
             />
           </section>
         )}
-        {book && <OfflineDownload key={book.id} book={book} index={index} />}
+        {book && !isLocalApp && (
+          <OfflineDownload key={book.id} book={book} index={index} />
+        )}
         {error && (
           <div className="error" role="alert">
             {error}
@@ -752,7 +783,7 @@ function App() {
               >
                 <img
                   className="page-image"
-                  src={pageImageUrl(book.id, index)}
+                  src={picture}
                   alt={`Page ${index + 1} of ${book.title}`}
                   draggable={false}
                 />
@@ -1313,12 +1344,14 @@ function App() {
     </div>
   );
 }
-void initializeHosting().then((connected) => {
-  capturePairingFragment();
-  createRoot(document.getElementById("root")!).render(
-    <>
-      {(connected || !import.meta.env.PROD) && <App />}
-      <LibraryConnection initialOffline={!connected} />
-    </>,
-  );
-});
+void (isLocalApp ? local().then((m) => m.startLocalLibrary()) : Promise.resolve())
+  .then(() => initializeHosting())
+  .then((connected) => {
+    capturePairingFragment();
+    createRoot(document.getElementById("root")!).render(
+      <>
+        {(connected || isLocalApp || !import.meta.env.PROD) && <App />}
+        {!isLocalApp && <LibraryConnection initialOffline={!connected} />}
+      </>,
+    );
+  });

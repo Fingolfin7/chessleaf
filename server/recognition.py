@@ -379,11 +379,16 @@ def detect_boards(rgb: np.ndarray, diagnostics: dict | None = None, glyphs: dict
     result carries its squares (``tiles``) and the tile model's own reading
     (``read``) so the caller can learn from them.
     """
+    count,raw=read_page(rgb,detail,stretches)
+    return finish_boards(count,raw,diagnostics,glyphs)
+
+
+def read_page(rgb: np.ndarray, detail=None, stretches: tuple[float, ...] = ()):
+    """Find and read every diagram on a page, before the book's glyphs are applied."""
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    result=[]
     candidates=find_boards(gray)
     for factor in stretches: candidates+=stretched_boards(gray,factor,candidates)
-    if diagnostics is not None: diagnostics.update(candidateCount=len(candidates),unread=[])
+    raw=[]
     for box,alternates,correlation in candidates:
         read=_read_position(gray,box,alternates)
         if read is None: continue
@@ -391,6 +396,16 @@ def detect_boards(rgb: np.ndarray, diagnostics: dict | None = None, glyphs: dict
         x,y,w,h=rect
         sharper=detail(rect) if detail else None
         tiles=book_glyphs.board_tiles(sharper if sharper is not None else gray[y:y+h,x:x+w])
+        raw.append({"rect":rect,"labels":labels,"confidences":confidences,"kinds":kinds,"correlation":correlation,"tiles":tiles})
+    return len(candidates),raw
+
+
+def finish_boards(count: int, raw: list[dict], diagnostics: dict | None = None, glyphs: dict | None = None):
+    """Apply the book's glyphs to a page reading and decide each board's position."""
+    result=[]
+    if diagnostics is not None: diagnostics.update(candidateCount=count,unread=[])
+    for board in raw:
+        rect,labels,confidences,kinds,correlation,tiles=(board[key] for key in ("rect","labels","confidences","kinds","correlation","tiles"))
         learnable={"tiles":tiles,"read":labels}
         if glyphs: labels,confidences=book_glyphs.apply(glyphs,tiles,labels,confidences,kinds)
         kings = np.count_nonzero(labels == "K") == 1 and np.count_nonzero(labels == "k") == 1

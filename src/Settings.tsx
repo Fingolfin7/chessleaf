@@ -9,6 +9,7 @@ import {
 } from "./ai";
 import "./settings.css";
 import { InstallChessleaf } from "./PwaControls";
+import { isLocalApp } from "./local/mode";
 import { isHostedLibrary, currentAccount } from "./hosting";
 
 type Login = {
@@ -129,7 +130,7 @@ export function Settings({
             ×
           </button>
         </header>
-        <InstallChessleaf />
+        {!isLocalApp && <InstallChessleaf />}
         {isHostedLibrary() && (
           <section className="settings-section">
             {currentAccount() && (

@@ -14,3 +14,6 @@ tmp/
 *.epub
 *.mobi
 .claude/launch.json
+dist-app/
+src-tauri/target/
+src-tauri/gen/schemas/
