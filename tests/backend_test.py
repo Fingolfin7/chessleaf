@@ -8,6 +8,8 @@ from pathlib import Path
 os.environ["CHESSLEAF_DATA_DIR"]=tempfile.mkdtemp(prefix="chessleaf-test-")
 
 import numpy as np
+import anyio
+import httpx
 import pymupdf
 from fastapi.testclient import TestClient
 
@@ -15,6 +17,27 @@ from server.app import app
 from server.recognition import board_candidates, labels_to_fen, piece_alpha, recover_art
 
 client=TestClient(app)
+
+
+def test_health_responds_without_an_available_worker_thread():
+    async def probe():
+        limiter = anyio.to_thread.current_default_thread_limiter()
+        original_limit = limiter.total_tokens
+        limiter.total_tokens = 1
+        try:
+            async with limiter:
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app),
+                    base_url="http://testserver",
+                ) as client:
+                    with anyio.fail_after(2):
+                        response = await client.get("/api/health")
+                    assert response.status_code == 200
+                    assert response.json() == {"status": "ok", "app": "Chessleaf"}
+        finally:
+            limiter.total_tokens = original_limit
+
+    anyio.run(probe)
 
 
 def pdf_bytes():

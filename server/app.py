@@ -16,6 +16,7 @@ import numpy as np
 import pymupdf
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 from .tls import create_tls_router
 from pydantic import BaseModel, Field
 
@@ -93,16 +94,21 @@ def register(path:Path, original_name:str|None=None, demo=False, uploaded=False)
         for chunk in iter(lambda:stream.read(1024*1024),b""): digest.update(chunk)
     book_id=digest.hexdigest()[:20]
     try:
-        # Open validation from bytes. Some MuPDF versions retain a failed-open
-        # file handle on Windows, preventing cleanup of an invalid upload.
-        with pymupdf.open(stream=path.read_bytes(),filetype=path.suffix[1:]) as document:
-            if document.needs_pass: raise HTTPException(400,"This book is password protected. Open an unprotected copy.")
-            if not 0<len(document)<=10000: raise HTTPException(400,"This book has no readable pages or is too large.")
-            # Reflowable formats receive a stable page layout for anchored diagrams.
-            if document.is_reflowable: document.layout(width=672,height=1032,fontsize=13)
-            title=(document.metadata or {}).get("title","").strip()
-            if not title: title=Path(original_name or path.name).stem.replace("_"," ").replace("-"," ")
-            metadata={"id":book_id,"title":title,"pageCount":len(document),"format":path.suffix[1:].upper(),"initialPage":max(0,min(int(os.environ.get("CHESSLEAF_DEMO_PAGE","0")),len(document)-1)) if demo else 0}
+        # Some Windows versions of MuPDF retain a failed-open file handle.
+        # Elsewhere, open the path to avoid copying large uploads into memory.
+        with _render_lock:
+            document = (
+                pymupdf.open(stream=path.read_bytes(), filetype=path.suffix[1:])
+                if os.name == "nt" else pymupdf.open(path)
+            )
+            with document:
+                if document.needs_pass: raise HTTPException(400,"This book is password protected. Open an unprotected copy.")
+                if not 0<len(document)<=10000: raise HTTPException(400,"This book has no readable pages or is too large.")
+                # Reflowable formats receive a stable page layout for anchored diagrams.
+                if document.is_reflowable: document.layout(width=672,height=1032,fontsize=13)
+                title=(document.metadata or {}).get("title","").strip()
+                if not title: title=Path(original_name or path.name).stem.replace("_"," ").replace("-"," ")
+                metadata={"id":book_id,"title":title,"pageCount":len(document),"format":path.suffix[1:].upper(),"initialPage":max(0,min(int(os.environ.get("CHESSLEAF_DEMO_PAGE","0")),len(document)-1)) if demo else 0}
     except HTTPException: raise
     except Exception as exc: raise HTTPException(400,"Could not read this book. Choose a PDF, EPUB, or unprotected MOBI file.") from exc
     directory=data_directory()/book_id
@@ -121,7 +127,9 @@ def register(path:Path, original_name:str|None=None, demo=False, uploaded=False)
 
 
 @app.get("/api/health")
-def health(): return {"status":"ok","app":"Chessleaf"}
+async def health():
+    # The render queue can fill the thread pool. This probe needs only the event loop.
+    return {"status":"ok","app":"Chessleaf"}
 
 
 @app.get("/api/book")
@@ -151,8 +159,7 @@ async def upload_book(file:UploadFile=File(...)):
                 if total>MAX_UPLOAD: raise HTTPException(413,"Choose a book smaller than 100 MB.")
                 stream.write(chunk)
         if total==0: raise HTTPException(400,"This file is empty. Choose another book.")
-        result=register(path,original_name=name,uploaded=True)
-        return result
+        return await run_in_threadpool(register,path,original_name=name,uploaded=True)
     except BaseException:
         path.unlink(missing_ok=True)
         raise
@@ -342,7 +349,8 @@ def page_image(book_id:str,index:int)->Path:
     if not record or not 0<=index<record["pageCount"]: raise HTTPException(404,"Page not found")
     path=directory/"assets"/f"page-{index}.png"
     if path.is_file(): return path
-    with image_lock(directory,index):
+    # Use the same render budget and lock order as diagram recognition.
+    with _render_lock, image_lock(directory,index):
         if path.is_file(): return path
         if not cloud.restore_file(Path(record["source"])):
             raise HTTPException(404,"The original book is unavailable. Please upload it again.")
