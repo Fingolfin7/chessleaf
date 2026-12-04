@@ -14,6 +14,8 @@ export type Dock = "left" | "right" | "bottom";
 /** How the panel is laid out now: a phone always gets a bottom sheet. */
 export type PanelLayout = Dock | "sheet";
 
+/** Sent when the panel moves without resizing, so a pinned board follows. */
+const PANEL_MOVED = "chessleaf:panel-moved";
 const DOCK_KEY = "chessleaf:dock",
   WIDTH_KEY = "chessleaf:panelWidth";
 /** Windows this wide (or a phone turned sideways) have room for a side panel. */
@@ -108,11 +110,13 @@ export function usePinnedRect(slot: HTMLElement | null) {
     for (const child of panel?.children ?? []) observer.observe(child);
     window.addEventListener("resize", later);
     window.addEventListener("scroll", later, true);
+    window.addEventListener(PANEL_MOVED, measure);
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener("resize", later);
       window.removeEventListener("scroll", later, true);
+      window.removeEventListener(PANEL_MOVED, measure);
     };
   }, [slot]);
   return rect;
@@ -240,6 +244,7 @@ export function StudyPanel({
   children,
   onSlot,
   label,
+  onDismiss,
 }: {
   layout: PanelLayout;
   /** Kept in view beside or over the page, rather than in the page's flow. */
@@ -252,9 +257,18 @@ export function StudyPanel({
   children?: ReactNode;
   onSlot: (slot: HTMLElement | null) => void;
   label: string;
+  /** Swiping a phone's sheet down past its smaller size closes it. */
+  onDismiss?: () => void;
 }) {
   const root = useRef<HTMLElement>(null);
   const [tall, setTall] = useState(false);
+  const swipe = useRef<{ y: number; moved: boolean } | null>(null);
+  const [drag, setDrag] = useState(0);
+  const swiped = useRef(false);
+  useLayoutEffect(() => {
+    // A pinned board follows the sheet while it is dragged.
+    window.dispatchEvent(new Event(PANEL_MOVED));
+  }, [drag]);
   const side = layout === "left" || layout === "right";
   useLayoutEffect(() => {
     // Only the panel beside the page sets the page's margin.
@@ -292,6 +306,7 @@ export function StudyPanel({
       ref={root}
       className={`study-panel layout-${layout} ${floating ? "is-floating" : "is-static"} ${pinned ? "is-pinned" : ""} ${tall ? "is-tall" : ""}`}
       aria-label={label}
+      style={drag ? { transform: `translateY(${drag}px)` } : undefined}
     >
       {layout === "sheet" && floating && (
         <button
@@ -301,7 +316,40 @@ export function StudyPanel({
             tall ? "Show less of the panel" : "Show more of the panel"
           }
           aria-expanded={tall}
-          onClick={() => setTall((x) => !x)}
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            swipe.current = { y: event.clientY, moved: false };
+          }}
+          onPointerMove={(event) => {
+            if (!swipe.current) return;
+            const dy = event.clientY - swipe.current.y;
+            if (Math.abs(dy) > 6) swipe.current.moved = true;
+            // Follow the finger downwards only; upwards just grows the sheet.
+            setDrag(Math.max(0, dy));
+          }}
+          onPointerUp={(event) => {
+            const start = swipe.current;
+            swipe.current = null;
+            setDrag(0);
+            if (!start?.moved) return;
+            swiped.current = true;
+            const dy = event.clientY - start.y;
+            if (dy < -30) setTall(true);
+            else if (dy > 60 && tall) setTall(false);
+            else if (dy > 60) onDismiss?.();
+          }}
+          onPointerCancel={() => {
+            swipe.current = null;
+            setDrag(0);
+          }}
+          onClick={() => {
+            // A swipe already decided; only a tap toggles.
+            if (swiped.current) {
+              swiped.current = false;
+              return;
+            }
+            setTall((x) => !x);
+          }}
         >
           <span />
         </button>

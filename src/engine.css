@@ -14,10 +14,10 @@
   padding: 5px 9px;
 }
 .engine-toggle[aria-pressed="true"] {
-  background: #d6e6e5;
+  background: var(--teal-soft);
 }
 .engine-score {
-  color: #24363f;
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 .engine-line {
@@ -25,11 +25,11 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  color: #24363f;
+  color: var(--ink);
 }
 .engine-credit {
   margin-left: auto;
-  color: #637780;
+  color: var(--slate);
   font-size: 10px;
 }
 .engine-evaluation-bar {
@@ -38,7 +38,7 @@
   bottom: 0;
   left: -20px;
   width: 8px;
-  background: #24363f;
+  background: var(--ink);
   border: 1px solid #829198;
   overflow: hidden;
   pointer-events: none;
@@ -47,7 +47,7 @@
   position: absolute;
   bottom: 0;
   width: 100%;
-  background: #fff;
+  background: var(--surface);
 }
 .engine-evaluation-bar.is-flipped > span {
   top: 0;

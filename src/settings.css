@@ -13,7 +13,7 @@
   max-width: 540px;
   max-height: calc(100dvh - 48px);
   overflow-y: auto;
-  background: #f8fafb;
+  background: var(--panel);
   border-radius: 12px;
   padding: 24px;
   box-shadow: 0 20px 90px #0004;
@@ -33,7 +33,7 @@
   font-size: 15px;
 }
 .settings-dialog p {
-  color: #637780;
+  color: var(--slate);
   font-size: 13px;
   margin: 8px 0 14px;
 }
@@ -48,29 +48,29 @@
 .settings-dialog input,
 .settings-dialog select {
   width: 100%;
-  border: 1px solid #c9d3d8;
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
   padding: 9px 10px;
-  background: white;
-  color: #24363f;
+  background: var(--surface);
+  color: var(--ink);
   font-weight: 400;
   min-width: 0;
 }
 .settings-section {
-  border-top: 1px solid #d9e1e5;
+  border-top: 1px solid var(--line);
   margin-top: 18px;
   padding-top: 16px;
 }
 .settings-dialog .settings-error {
-  color: #8d3442;
+  color: var(--danger-text);
   padding: 10px;
-  background: #faecee;
+  background: var(--danger-bg);
   border-radius: 6px;
 }
 .settings-dialog .settings-notice {
-  color: #285e60;
+  color: var(--teal);
   padding: 10px;
-  background: #e2eeee;
+  background: var(--hover);
   border-radius: 6px;
 }
 .settings-save {
@@ -91,8 +91,8 @@
 .login-instructions code {
   font-size: 22px;
   letter-spacing: 2px;
-  background: white;
-  border: 1px solid #c9d3d8;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
   padding: 8px 14px;
   border-radius: 6px;
 }
@@ -123,7 +123,7 @@
   width: min(220px, 70vw);
   aspect-ratio: 1;
   margin: 6px 0 4px;
-  background: #fff;
+  background: var(--surface);
   border-radius: 6px;
   image-rendering: pixelated;
 }
@@ -139,4 +139,29 @@
   object-fit: cover;
   border-radius: 8px;
   background: #000;
+}
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+.segmented button {
+  border-color: transparent;
+  background: transparent;
+  padding: 6px 12px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+.segmented button[aria-checked="true"] {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--ink);
+  box-shadow: 0 1px 2px #0000001a;
+}
+.settings-appearance p {
+  margin: 8px 0 0;
 }

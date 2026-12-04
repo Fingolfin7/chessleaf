@@ -44,6 +44,9 @@ import {
 import type { ReaderPage as Page } from "./readerPage";
 import { localPagePicture, startLocalLibrary } from "./local";
 import { LIBRARY_CHANGED } from "./LibrarySync";
+import { applyTheme } from "./theme";
+
+applyTheme();
 
 type Book = LibraryBook;
 type Move = LineMove;
@@ -848,8 +851,8 @@ function App() {
           <span className="badge">{unreadCount} to set by hand</span>
         )}
         <span className="panel-title-tools">
-            {(side || !active) && dockChoice}
-          </span>
+          {(side || !active) && dockChoice}
+        </span>
       </div>
       <p className="panel-status">
         {page?.boards.length
@@ -1426,6 +1429,10 @@ function App() {
           onWidth={dock.setWidth}
           onSlot={setSlot}
           label={active ? "Diagram controls" : "This page"}
+          onDismiss={() => {
+            setExpanded(false);
+            setActive(null);
+          }}
           head={activeHead || idleHead}
           actions={panelActions}
         >

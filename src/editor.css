@@ -12,8 +12,8 @@
   /* The board is as large as the window allows once the controls are counted. */
   --board: min(520px, calc(100vw - 56px), calc(100vh - 330px));
   width: calc(max(var(--board), 260px) + 32px);
-  background: #fff;
-  color: #24363f;
+  background: var(--surface);
+  color: var(--ink);
   border-radius: 12px;
   padding: 16px;
   box-shadow: 0 20px 90px #0006;
@@ -33,7 +33,7 @@
 .position-editor header p {
   margin: 0;
   font-size: 13px;
-  color: #637780;
+  color: var(--slate);
   min-height: 2.6em;
 }
 .editor-board {
@@ -41,7 +41,7 @@
   width: max(var(--board), 260px);
   aspect-ratio: 1;
   margin: 0 auto;
-  outline: 1px solid #d3dfe2;
+  outline: 1px solid var(--line);
 }
 .editor-board > img {
   position: absolute;
@@ -71,14 +71,14 @@
 }
 .editor-grid button:hover,
 .editor-grid button:focus-visible {
-  box-shadow: inset 0 0 0 2px #285e60;
+  box-shadow: inset 0 0 0 2px var(--teal);
   outline: none;
 }
 .editor-grid button.is-uncertain {
   box-shadow: inset 0 0 0 3px #d9912b;
 }
 .editor-grid button.is-changed {
-  box-shadow: inset 0 0 0 3px #285e60;
+  box-shadow: inset 0 0 0 3px var(--teal);
 }
 /* What was read from the square, small enough to leave the print visible. */
 .editor-reading {
@@ -92,7 +92,7 @@
   font-size: clamp(11px, calc(var(--board) / 30), 19px);
   line-height: 1;
   border-radius: 4px;
-  border: 1px solid #24363f;
+  border: 1px solid var(--ink);
   pointer-events: none;
 }
 .editor-reading.is-white {
@@ -119,15 +119,25 @@
   font-size: 24px;
   line-height: 1;
 }
+/* Piece pictures are printed ink: keep their buttons paper-light in any theme. */
+.editor-palette button:not(.editor-eraser) {
+  background: #f3f7f7;
+  border-color: #c9d3d8;
+  color: #24363f;
+}
+.editor-palette button:not(.editor-eraser):hover:not(:disabled) {
+  background: #e3ecec;
+}
 .editor-palette button img {
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
-.editor-palette button.selected {
+.editor-palette button.selected,
+.editor-palette button.selected:not(.editor-eraser) {
   background: #e9e5f2;
-  border-color: #285e60;
-  box-shadow: 0 0 0 2px #285e60;
+  border-color: var(--teal);
+  box-shadow: 0 0 0 2px var(--teal);
 }
 .editor-palette .editor-eraser {
   width: auto;
@@ -145,7 +155,7 @@
 .editor-options label {
   display: grid;
   gap: 2px;
-  color: #637780;
+  color: var(--slate);
 }
 .editor-options select {
   font-size: 13px;
@@ -158,7 +168,7 @@
 .editor-error {
   margin: 10px 0 0;
   font-size: 13px;
-  color: #8a3b2f;
+  color: var(--danger-text);
 }
 .position-editor footer {
   display: flex;
@@ -166,10 +176,10 @@
   align-items: center;
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid #d9e1e5;
+  border-top: 1px solid var(--line);
 }
 .position-editor footer span {
   flex: 1;
   font-size: 12px;
-  color: #637780;
+  color: var(--slate);
 }

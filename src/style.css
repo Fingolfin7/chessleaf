@@ -3,6 +3,8 @@
   /* Cool daylight desk; the book page is the brightest thing on screen. */
   --mist: #edf1f3;
   --paper: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f3f7f7;
   --panel: #f8fafb;
   --ink: #24363f;
   --ink-soft: #29434c;
@@ -11,15 +13,86 @@
   --line-strong: #c9d3d8;
   --teal: #285e60;
   --teal-soft: #d6e6e5;
+  --teal-line: #8fb3b3;
+  --accent: #285e60;
+  --accent-hover: #22514f;
   --hover: #e3ecec;
   --lilac: #e9e5f2;
   --amber: #d9912b;
+  --warn-bg: #fdf8ea;
+  --warn-line: #ecdfb9;
+  --warn-text: #7f520f;
+  --danger-bg: #fbece8;
+  --danger-line: #dfb3a9;
+  --danger-text: #8d3442;
+  --info-bg: #e0edf1;
+  --info-line: #a5c3cf;
+  color-scheme: light;
   --topbar-h: 56px;
   font-family: "Segoe UI", system-ui, sans-serif;
   color: var(--ink);
   background: var(--mist);
   font-synthesis: none;
   line-height: 1.5;
+}
+/* Evening: a dark desk around the page. The book page itself stays paper. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --mist: #12191d;
+    --surface: #1f292e;
+    --surface-2: #243036;
+    --panel: #182125;
+    --ink: #e3eaed;
+    --ink-soft: #d0dbdf;
+    --slate: #94a7af;
+    --line: #2c3940;
+    --line-strong: #3b4b53;
+    --teal: #7cc0b9;
+    --teal-soft: #22403e;
+    --teal-line: #3f6e6b;
+    --accent: #2f706c;
+    --accent-hover: #367f7a;
+    --hover: #2a373d;
+    --lilac: #3a3550;
+    --amber: #d9a04b;
+    --warn-bg: #3a3020;
+    --warn-line: #5e4c27;
+    --warn-text: #e8c27a;
+    --danger-bg: #3d2328;
+    --danger-line: #6b3a40;
+    --danger-text: #f0a3ab;
+    --info-bg: #1f3540;
+    --info-line: #35596a;
+    color-scheme: dark;
+}
+}
+:root[data-theme="dark"] {
+  --mist: #12191d;
+  --surface: #1f292e;
+  --surface-2: #243036;
+  --panel: #182125;
+  --ink: #e3eaed;
+  --ink-soft: #d0dbdf;
+  --slate: #94a7af;
+  --line: #2c3940;
+  --line-strong: #3b4b53;
+  --teal: #7cc0b9;
+  --teal-soft: #22403e;
+  --teal-line: #3f6e6b;
+  --accent: #2f706c;
+  --accent-hover: #367f7a;
+  --hover: #2a373d;
+  --lilac: #3a3550;
+  --amber: #d9a04b;
+  --warn-bg: #3a3020;
+  --warn-line: #5e4c27;
+  --warn-text: #e8c27a;
+  --danger-bg: #3d2328;
+  --danger-line: #6b3a40;
+  --danger-text: #f0a3ab;
+  --info-bg: #1f3540;
+  --info-line: #35596a;
+  color-scheme: dark;
 }
 * {
   box-sizing: border-box;
@@ -38,7 +111,7 @@ textarea {
 }
 button {
   border: 1px solid var(--line-strong);
-  background: var(--paper);
+  background: var(--surface);
   color: var(--ink-soft);
   border-radius: 7px;
   padding: 8px 13px;
@@ -47,7 +120,7 @@ button {
 }
 button:not(.chessleaf-square):hover:not(:disabled) {
   background: var(--hover);
-  border-color: #99b1b2;
+  border-color: var(--teal-line);
 }
 button:disabled {
   opacity: 0.4;
@@ -63,13 +136,13 @@ textarea:focus-visible,
   outline-offset: 3px;
 }
 button.primary {
-  background: var(--teal);
+  background: var(--accent);
   color: white;
-  border-color: var(--teal);
+  border-color: var(--accent);
 }
 button.primary:hover:not(:disabled) {
-  background: #22514f;
-  border-color: #22514f;
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 button,
 input,
@@ -122,7 +195,7 @@ a {
   gap: 14px;
   height: calc(var(--topbar-h) + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) 14px 0 18px;
-  background: #f8fafbf0;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
 }
@@ -181,7 +254,7 @@ a {
   padding: 4px;
   color: var(--ink);
   text-align: center;
-  background: white;
+  background: var(--surface);
   appearance: textfield;
   font-variant-numeric: tabular-nums;
 }
@@ -329,7 +402,7 @@ main.fit-width .book-page {
 /* The page's own board, shown in the panel's board space (see usePinnedRect). */
 .diagram.is-expanded {
   z-index: 25;
-  outline: 1px solid #c3d0d5;
+  outline: 1px solid var(--line-strong);
   outline-offset: 0;
   box-shadow: 0 6px 26px #24363f26;
   background: var(--paper);
@@ -344,14 +417,14 @@ main.fit-width .book-page {
   border: 2px dashed #285e6099;
   border-radius: 2px;
   background: #edf1f3d0;
-  color: var(--teal);
+  color: #285e60;
 }
 .diagram-placeholder:not(.chessleaf-square):hover:not(:disabled) {
   background: #e3ecece8;
-  border-color: var(--teal);
+  border-color: #285e60;
 }
 .diagram-placeholder span {
-  background: var(--paper);
+  background: #fff;
   border-radius: 999px;
   padding: 2px 10px;
   font-size: 12px;
@@ -445,8 +518,8 @@ main.fit-width .book-page {
   line-height: 1.4;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #fbecd5;
-  color: #7f520f;
+  background: var(--warn-bg);
+  color: var(--warn-text);
   white-space: nowrap;
 }
 .panel-subtitle {
@@ -467,7 +540,7 @@ main.fit-width .book-page {
 .turn-select select {
   border: 1px solid var(--line-strong);
   border-radius: 6px;
-  background: var(--paper);
+  background: var(--surface);
   color: var(--ink);
   font-size: 12px;
   padding: 3px 4px;
@@ -523,7 +596,7 @@ main.fit-width .book-page {
 }
 .action[aria-pressed="true"] {
   background: var(--teal-soft);
-  border-color: #8fb3b3;
+  border-color: var(--teal-line);
   color: var(--teal);
 }
 .action.needs-attention {
@@ -630,7 +703,7 @@ main.fit-width .book-page {
   padding: 7px 14px;
 }
 .notation-panel [role="alert"] {
-  color: #8d3442;
+  color: var(--danger-text);
 }
 .move-list {
   display: flex;
@@ -654,11 +727,11 @@ main.fit-width .book-page {
   align-items: center;
   gap: 4px;
   color: var(--slate);
-  border-left: 2px solid #d3dfe2;
+  border-left: 2px solid var(--line);
   padding-left: 6px;
 }
 .variation button {
-  background: #f3f7f7;
+  background: var(--surface-2);
 }
 .analysis-save-notice {
   display: flex;
@@ -669,8 +742,8 @@ main.fit-width .book-page {
   padding: 10px 12px;
   margin-top: 12px;
   border-radius: 8px;
-  background: #fdf8ea;
-  border: 1px solid #ecdfb9;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-line);
   font-size: 12px;
 }
 .analysis-save-notice button {
@@ -744,7 +817,12 @@ main.fit-width .book-page {
   align-self: center;
   border: 0;
   background: transparent;
-  padding: 8px 32px 2px;
+  padding: 10px 48px 6px;
+  touch-action: none;
+  cursor: grab;
+}
+.study-panel.is-floating.layout-sheet {
+  transition: max-height 0.2s ease;
 }
 .sheet-grip:not(.chessleaf-square):hover:not(:disabled) {
   background: transparent;
@@ -754,7 +832,7 @@ main.fit-width .book-page {
   width: 40px;
   height: 4px;
   border-radius: 2px;
-  background: #b5c3c9;
+  background: var(--line-strong);
 }
 .layout-sheet.is-floating .panel-head {
   padding: 2px 12px 8px 16px;
@@ -823,7 +901,7 @@ main.fit-width .book-page {
   display: flex;
   justify-content: space-between;
   padding: 20px 36px calc(28px + env(safe-area-inset-bottom));
-  color: #71868e;
+  color: var(--slate);
   font-size: 11px;
 }
 .loading {
@@ -841,8 +919,8 @@ main.fit-width .book-page {
 }
 .error {
   padding: 16px;
-  background: #fbece8;
-  border: 1px solid #dfb3a9;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-line);
   border-radius: 8px;
   margin-bottom: 16px;
   display: flex;

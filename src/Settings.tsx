@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { chooseTheme, savedTheme, type Theme } from "./theme";
 import { type AISettings, localSettings, readJSON } from "./ai";
 import "./settings.css";
 import { LibrarySync } from "./LibrarySync";
@@ -116,6 +117,7 @@ export function Settings({
             ×
           </button>
         </header>
+        <Appearance />
         <LibrarySync />
         {error && (
           <p className="settings-error" role="alert">
@@ -131,18 +133,15 @@ export function Settings({
           onSubmit={(e) => {
             e.preventDefault();
             action(async () => {
-              const next = await readJSON<AISettings>(
-                "/api/ai/settings",
-                {
-                  method: "PUT",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    provider: settings.provider,
-                    model: settings.model,
-                    ...(key ? { apiKey: key } : {}),
-                  }),
-                },
-              );
+              const next = await readJSON<AISettings>("/api/ai/settings", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  provider: settings.provider,
+                  model: settings.model,
+                  ...(key ? { apiKey: key } : {}),
+                }),
+              });
               setKey("");
               setSettings(next);
               onChange(next);
@@ -353,5 +352,41 @@ export function Settings({
         </form>
       </div>
     </div>
+  );
+}
+
+/** Light or dark around the page, or whatever the device uses. */
+function Appearance() {
+  const [theme, setTheme] = useState<Theme>(savedTheme);
+  const choices: [Theme, string][] = [
+    ["system", "Like this device"],
+    ["light", "Light"],
+    ["dark", "Dark"],
+  ];
+  return (
+    <section className="settings-section settings-appearance">
+      <h3 id="appearance-title">Appearance</h3>
+      <div
+        className="segmented"
+        role="radiogroup"
+        aria-labelledby="appearance-title"
+      >
+        {choices.map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={theme === value}
+            onClick={() => {
+              setTheme(value);
+              chooseTheme(value);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <p>The book’s pages always stay as printed.</p>
+    </section>
   );
 }

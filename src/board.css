@@ -117,15 +117,15 @@
 .chessleaf-promotion {
   width: min(94%, 300px);
   box-sizing: border-box;
-  background: #fff;
-  border: 1px solid #c7d1d9;
+  background: var(--surface, #fff);
+  border: 1px solid var(--line-strong, #c7d1d9);
   border-radius: 8px;
   padding: 12px;
   box-shadow: 0 8px 30px #13273830;
   font:
     14px/1.4 "Segoe UI",
     sans-serif;
-  color: #263a4c;
+  color: var(--ink, #263a4c);
 }
 .chessleaf-promotion > div {
   display: grid;
