@@ -23,6 +23,8 @@ export type SyncPlatform = {
   startHost?: (code: string, port: number, answer: HostAnswer) => Promise<{ address: string; port: number }>;
   stopHost?: () => Promise<void>;
   http?: typeof fetch;
+  /** Asks the system to let the app reach the computer (Android 17's local network permission). */
+  allowNetwork?: () => Promise<boolean>;
 };
 export type HostAnswer = (op: string, body: string) => Promise<unknown>;
 
@@ -170,10 +172,19 @@ export class SyncService {
     const tidy = tidyCode(code);
     if (!address.trim()) throw new ApiError(400, "Enter the computer's address from its Settings.");
     if (tidy.length !== 12) throw new ApiError(400, "Enter the 12-letter pairing code from the computer's Settings.");
+    await this.allowNetwork();
     await new HttpPeer(address, tidy, this.platform.http).hello();
     const settings = await this.settings();
     await writeJson(this.store, SETTINGS, { ...settings, phone: { address: address.trim(), code: tidy, last: null, error: null } });
     return this.syncNow();
+  }
+
+  private async allowNetwork() {
+    if (this.platform.allowNetwork && !(await this.platform.allowNetwork()))
+      throw new ApiError(
+        403,
+        "Chessleaf needs permission to reach your computer. Allow “Nearby devices” (local network) for Chessleaf in the phone’s app settings, then try again.",
+      );
   }
 
   async unpair() {
@@ -188,6 +199,7 @@ export class SyncService {
         const phone = (await this.settings()).phone;
         if (!phone) throw new ApiError(400, "Pair with the computer first.");
         try {
+          await this.allowNetwork();
           const report = await syncWith(this.local, new HttpPeer(phone.address, phone.code, this.platform.http));
           const settings = await this.settings();
           if (settings.phone) await writeJson(this.store, SETTINGS, { ...settings, phone: { ...settings.phone, lastSync: Date.now() / 1000, last: report, error: null } });
@@ -237,7 +249,7 @@ export class SyncService {
 /** Phone sync in the installed app: the computer listens through Tauri. */
 export async function tauriSyncPlatform(): Promise<SyncPlatform> {
   const canHost = !/Android|iPhone|iPad/i.test(navigator.userAgent);
-  if (!canHost) return { canHost };
+  if (!canHost) return { canHost, allowNetwork: askAndroidLocalNetwork };
   const { invoke } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
   let stopListening: (() => void) | null = null;
@@ -264,4 +276,21 @@ export async function tauriSyncPlatform(): Promise<SyncPlatform> {
       await invoke("sync_host_stop");
     },
   };
+}
+
+type AndroidBridge = { localNetwork(): "granted" | "asking" | "denied"; askLocalNetwork(): void };
+
+/** Android asks the user once; the app's MainActivity exposes the question to the page. */
+async function askAndroidLocalNetwork(): Promise<boolean> {
+  const bridge = (globalThis as { chessleafAndroid?: AndroidBridge }).chessleafAndroid;
+  if (!bridge) return true;
+  if (bridge.localNetwork() === "granted") return true;
+  bridge.askLocalNetwork();
+  // The answer arrives when the system dialog closes; wait for it.
+  for (let waited = 0; waited < 120_000; waited += 250) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const state = bridge.localNetwork();
+    if (state !== "asking" && waited >= 500) return state === "granted";
+  }
+  return bridge.localNetwork() === "granted";
 }
