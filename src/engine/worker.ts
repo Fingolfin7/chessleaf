@@ -155,13 +155,14 @@ self.onmessage = async (event: MessageEvent<{ id: number; request: Request }>) =
   const { id, request } = event.data;
   try {
     const result = await handle(request);
-    const transfer: Transferable[] = [];
+    // Several pictures can share one buffer; each buffer is transferred once.
+    const transfer = new Set<Transferable>();
     const collect = (value: unknown) => {
-      if (value instanceof Uint8Array) transfer.push(value.buffer);
+      if (value instanceof Uint8Array) transfer.add(value.buffer);
       else if (value && typeof value === "object") Object.values(value).forEach(collect);
     };
     collect(result);
-    self.postMessage({ id, result }, { transfer });
+    self.postMessage({ id, result }, { transfer: [...transfer] });
   } catch (error) {
     const message = error instanceof BookError ? error.message : `The engine failed: ${(error as Error)?.message ?? error}`;
     self.postMessage({ id, error: message, known: error instanceof BookError });
