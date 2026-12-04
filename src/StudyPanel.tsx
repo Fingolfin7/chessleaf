@@ -266,9 +266,10 @@ export function StudyPanel({
   const [drag, setDrag] = useState(0);
   const swiped = useRef(false);
   useLayoutEffect(() => {
-    // A pinned board follows the sheet while it is dragged.
+    // A pinned board follows the panel when it is docked elsewhere (its size
+    // may not change, so nothing else would tell it) or the sheet is dragged.
     window.dispatchEvent(new Event(PANEL_MOVED));
-  }, [drag]);
+  }, [drag, layout]);
   const side = layout === "left" || layout === "right";
   useLayoutEffect(() => {
     // Only the panel beside the page sets the page's margin.
