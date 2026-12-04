@@ -263,7 +263,8 @@ def scan_artwork(book_id:str,limit:int=80):
         running=_scans.get(str(directory))
         if running and running.is_alive(): return
         pool=book_artwork(directory)
-        learned=(directory/"glyphs.json").exists()
+        # A book taught by an earlier version of the learner is taught again.
+        learned=read_json(directory/"glyphs.json",{}).get("learner")==glyphs.VERSION
         if learned and (pool.get("scanned") or all(key in pool.get("pieces",{}) for key in PIECES)): return
         def complete(): return all(key in book_artwork(directory).get("pieces",{}) for key in PIECES)
         def work():
@@ -281,11 +282,15 @@ def scan_artwork(book_id:str,limit:int=80):
                     if complete() and (samples is None or len(samples)>=GLYPH_BOARDS): break
                 if samples is not None:
                     model=glyphs.learn(samples) if len(samples)>=6 else {}
+                    # Generation numbers are never reused, so no page cached under
+                    # an earlier lesson can pass for one read under this one.
+                    before=read_json(directory/"glyphs.json",{})
+                    last=max(before.get("generation",0),before.get("last",0))
                     generation=0
                     if model:
-                        generation=read_json(directory/"glyphs.json",{}).get("generation",0)+1
+                        generation=last=last+1
                         glyphs.save(directory/"glyphs.npz",model)
-                    write_json(directory/"glyphs.json",{"generation":generation,"boards":len(samples),
+                    write_json(directory/"glyphs.json",{"generation":generation,"last":last,"learner":glyphs.VERSION,"boards":len(samples),
                         "changed":sum(group["changed"] for group in model.values())})
                     if model:
                         # Cutouts gathered so far may be filed under the wrong side.

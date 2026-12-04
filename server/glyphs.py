@@ -20,6 +20,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+# Raised whenever learning improves, so books taught by an earlier version learn again.
+VERSION = 2
 TILE = 64
 TYPES = "KQRBNP"
 MIN_SAMPLES = 8
@@ -60,8 +62,13 @@ def _light(tile: np.ndarray, mask: np.ndarray) -> float:
     return float(np.sqrt((tile[mask] > middle).mean()))
 
 
-def _lighter_half(values: np.ndarray) -> np.ndarray | None:
-    """A first guess at the outlined glyphs: the best split of interior lightness."""
+def _lighter_half(values: np.ndarray) -> tuple[np.ndarray, bool] | None:
+    """A first guess at the outlined glyphs: the best split of interior lightness.
+
+    Also says whether the split is clear on its own. A white piece printed
+    over hatching shows the hatching through its body, so it is barely
+    lighter than the filled glyph; such a guess is kept, but only as a start.
+    """
     ordered = np.sort(values)
     smallest = max(3, round(len(ordered) * .08))
     best = None
@@ -71,9 +78,9 @@ def _lighter_half(values: np.ndarray) -> np.ndarray | None:
         apart = float((high.mean() - low.mean()) / (spread + .02))
         if best is None or apart > best[0]:
             best = (apart, (float(low[-1]) + float(high[0])) / 2, float(high.mean() - low.mean()))
-    if best is None or best[0] < 3 or best[2] < .1:
+    if best is None or best[0] < 2 or best[2] < .05:
         return None
-    return values > best[1]
+    return values > best[1], best[0] >= 3 and best[2] >= .1
 
 
 def oddness(labels: np.ndarray) -> int:
@@ -99,7 +106,9 @@ def _fit(tiles: np.ndarray) -> dict | None:
     The lightness split only starts the sorting. Each example then joins the
     glyph whose average it resembles more, which weighs every interior pixel
     by how much it differs between the two; that finds a white queen whose
-    only light is a sliver at its base.
+    only light is a sliver at its base, or whose body is filled with the
+    square's hatching. When lightness alone gave only a weak start, the
+    sorting is kept only if it ends with every example clearly on one side.
     """
     reference = np.median(tiles, axis=0).astype(np.uint8)
     for _ in range(2):
@@ -108,9 +117,10 @@ def _fit(tiles: np.ndarray) -> dict | None:
     mask = _interior(aligned)
     if mask.sum() < TILE * TILE * .04:
         return None
-    white = _lighter_half(np.array([_light(tile, mask) for tile in aligned]))
-    if white is None:
+    guess = _lighter_half(np.array([_light(tile, mask) for tile in aligned]))
+    if guess is None:
         return None
+    white, clear = guess
     pixels = aligned[:, mask].astype(np.float32) / 255
     for _ in range(10):
         if white.sum() < 3 or (~white).sum() < 3:
@@ -125,6 +135,11 @@ def _fit(tiles: np.ndarray) -> dict | None:
     if outlined.mean() < filled.mean():
         axis, offset, white = -axis, -offset, ~white
     scores = pixels @ axis - offset
+    if not clear:
+        # Two real glyphs leave a margin between their examples; noise does not.
+        apart = scores[white].mean() - scores[~white].mean()
+        if scores[white].min() - scores[~white].max() < .25 * apart:
+            return None
     return {"reference": reference, "mask": mask, "axis": axis, "offset": offset,
             "spread": float(scores[white].mean() - scores[~white].mean()), "is_white": white}
 

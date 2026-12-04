@@ -151,6 +151,18 @@ The reader used to blank the page and wait for the whole page to be recognised (
 - Dead code removed: `pathTo` (`src/analysis.ts`), `proposal_of` (`server/passage_review.py`).
 - Checks: 196 Python tests; build; browser suites linking 38, reader 8, PWA 10, board and engine 21.
 
+## Session checkpoint, 2026-12-04 (Opus 5.5)
+
+### White pieces showing the hatching through (glyph colour)
+
+Reported on the hosted app: Silman, *How to Reassess Your Chess*, printed page 6 (PDF index 19), Diagram 5 read the white queen on d2 as black and announced check. In that font a white piece on a hatched square is only an outline, with the hatching showing through its body. The glyph learner seeds its two-glyph split from how much of a piece's interior is paper, so those white queens were barely lighter than the black ones (split score 2.8 against a threshold of 3) and the group was never learned, although the refined pixel-by-pixel split separated all 31 queens cleanly (11 white; the tile model had called only 5 white).
+
+- `server/glyphs.py`: a weak lightness split (score 2 or more) is now refined like a clear one, but kept only if the final split leaves a margin between the groups of at least a quarter of their distance. Splits that passed before are unchanged. The chess check still decides whether a group is learned.
+- `glyphs.VERSION` (now 2) is stored as `learner` in `glyphs.json`; a book taught by an earlier learner samples and learns again on its next opening, so already-opened books (the user's hosted Silman) get the fix. `last` keeps the highest generation so a relearn that finds nothing (generation 0) cannot later reuse a number a stale cached page carries.
+- Measured on the same 32 sampled boards from each of the 78 PDFs, old against new learner: six books learn more, none worse; impossible-count total 465 to 386 (Silman 21 to 2, Mastering the Chess Openings 3 17 to 2, Chess Middlegames: Essential Knowledge 13 to 2, Batsford Openings 84 to 60, Averbakh 20 to 14, Alburt 8 to 4). Every newly changed square in those six books was checked by eye in montages: all were white pieces read as black (outlined rooks and queens, shaded Gambit-style queens, Batsford's outlined bishops, Averbakh's kings). Two Batsford "bishops" are empty hatched squares, the known type error.
+- Silman page 6 Diagram 5 now reads `r2qbrk1/pppnbnp1/3p1p1p/P2PpP2/1PP1P1PP/1N1BBN2/1K1Q2R1/2R5`, no check.
+- Tests: synthetic see-through queen (fails on the old learner, passes on the new; the new one passed all ten seeds tried), and a relearn on an old `glyphs.json`. 198 Python tests pass.
+
 ## Local development
 
 Checkout: `C:\Users\mushu\Documents\Programming\TS\chessleaf`

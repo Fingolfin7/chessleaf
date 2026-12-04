@@ -97,6 +97,53 @@ def test_two_glyphs_alone_do_not_justify_changing_a_reading():
     assert glyphs.learn(boards) == {}
 
 
+def see_through(white: bool, rng: np.random.Generator) -> np.ndarray:
+    """A queen on a hatched square, in a font whose white pieces are only an
+    outline: the hatching shows through the white body, so it is barely
+    lighter than the filled black queen, whose paper bands print more or less
+    clearly from one diagram to the next."""
+    tile = square(1)
+    body = np.array([[14, 52], [50, 52], [54, 18], [44, 30], [32, 14], [20, 30], [10, 18]], np.int32)
+    if white:
+        inside = np.zeros((T, T), bool)
+        inside[cv2.fillPoly(np.zeros((T, T), np.uint8), [body], 1) > 0] = True
+        hatching = np.full((T, T), 255, np.uint8)
+        for offset in range(-T, T, 10):
+            cv2.line(hatching, (offset, T), (offset + T, 0), 0, 3)
+        tile[inside] = hatching[inside]
+        cv2.polylines(tile, [body], True, 0, 3)
+    else:
+        cv2.fillPoly(tile, [body], 0)
+        for y in (38, 44):
+            width = int(np.clip(round(2 + rng.normal(0, 1)), 0, 4))
+            if width:
+                cv2.line(tile, (16, y), (48, y), 255, width)
+    tile = np.roll(tile, tuple(rng.integers(-2, 3, 2)), (0, 1))
+    return np.clip(tile.astype(int) + rng.normal(0, 6, tile.shape), 0, 255).astype(np.uint8)
+
+
+def test_a_white_queen_showing_the_hatching_through_is_recovered():
+    # Queens on hatched squares only; the tile model calls a third of White's black.
+    # Lightness alone splits these too weakly to trust; the glyph shapes do not.
+    rng = np.random.default_rng(1)
+    boards = []
+    for index in range(18):
+        flip = index % 2
+        truth = {(0, 1 + flip * 2): "q", (7, flip * 2): "Q", (0, 0): "k", (7, 7): "K"}
+        tiles = board({where: label for where, label in truth.items() if label in "kK"})
+        read = np.full((8, 8), "1")
+        for where, label in truth.items():
+            if label in "qQ":
+                tiles[where] = see_through(label == "Q", rng)
+            read[where] = "q" if label == "Q" and index % 3 == 0 else label
+        boards.append((tiles, read, truth))
+    model = glyphs.learn([(tiles, read) for tiles, read, _ in boards])
+    assert "Q1" in model
+    for tiles, read, truth in boards:
+        labels, _ = glyphs.apply(model, tiles, read, np.full(64, .9))
+        assert all(labels[where] == label for where, label in truth.items())
+
+
 def test_too_few_examples_teach_nothing():
     boards, _ = sample(3)
     assert glyphs.learn(boards) == {}

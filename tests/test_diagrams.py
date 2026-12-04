@@ -252,6 +252,13 @@ def test_artwork_scan_runs_once_and_shares_confirmed_pieces(book, monkeypatch):
     reader._scans.pop(scan_key)
     reader.scan_artwork(book)
     assert scan_key not in reader._scans
+    # A book taught by an earlier learner is taught again on its next opening.
+    glyph_file = reader.DATA / book / "glyphs.json"
+    reader.write_json(glyph_file, {"generation": 4, "boards": 9, "changed": 3})
+    reader.scan_artwork(book)
+    reader._scans.pop(scan_key).join(timeout=30)
+    taught = reader.read_json(glyph_file, {})
+    assert taught["learner"] == reader.glyphs.VERSION and taught["last"] >= 4
     # A reader-confirmed position teaches the book its pieces.
     client.put(f"/api/books/{book}/diagrams/p0-b0", json={"rows": rows(e1="K", e8="k", a2="P")})
     assert set(client.get(f"/api/books/{book}/artwork").json()["pieces"]) == {"wK", "wP", "bK"}
