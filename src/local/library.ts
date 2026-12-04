@@ -7,7 +7,7 @@ import { Chess } from "chess.js";
 import type { Engine } from "../engine/client";
 import { EngineError } from "../engine/client";
 import { isValid, oppositeCheck } from "../engine/chessRules";
-import type { ArtResult, BoardResult, PageResult } from "../engine/protocol";
+import { WHOLE_CUTOUT, type ArtResult, type BoardResult, type PageResult } from "../engine/protocol";
 import { positionFen } from "../engine/fen";
 import type { TextLayer } from "../engine/text";
 import { readJson, updateJson, writeJson, type Store } from "./store";
@@ -29,6 +29,8 @@ const GLYPH_BOARDS = 32;
 /** Pages read in the background to learn a book's artwork and glyphs. */
 const SCAN_LIMIT = 80;
 const GLYPH_VERSION = 2;
+/** How pieces are cut from a diagram; a change re-reads pages and relearns the book's pieces. */
+const ART_VERSION = 6;
 
 export type BookRecord = {
   id: string;
@@ -41,13 +43,15 @@ export type BookRecord = {
 };
 export type LibraryBook = Omit<BookRecord, "source">;
 
-type Sprites = { pieces: Record<string, { file: string; score: number }>; scanned: boolean };
-type Correction = { rows?: string[]; orientation?: "white" | "black"; turn?: "w" | "b"; art?: { backgroundUrl: string; sprites: Record<string, string> }; updated?: number };
+type Sprites = { pieces: Record<string, { file: string; score: number }>; scanned: boolean; art?: number };
+type Scored = { sprites: Record<string, string>; scores: Record<string, number> };
+type Correction = { rows?: string[]; orientation?: "white" | "black"; turn?: "w" | "b"; art?: { backgroundUrl: string; sprites: Record<string, string>; scores?: Record<string, number> }; updated?: number };
 export type PageBoard = BoardResult & {
   id: string;
   originalUrl: string;
   backgroundUrl: string;
   sprites: Record<string, string>;
+  spriteScores?: Record<string, number>;
   warnings: string[];
   recognizedFen?: string;
   corrected?: boolean;
@@ -76,6 +80,26 @@ async function sha256(bytes: Uint8Array): Promise<string> {
 }
 
 const now = () => Date.now() / 1000;
+const emptyPool = (): Sprites => ({ pieces: {}, scanned: false, art: ART_VERSION });
+
+/**
+ * Each piece's picture for a diagram: its own cutout when that is complete,
+ * otherwise the most complete one on offer. A cutout scoring 0 is unknown,
+ * as from a correction saved before cutouts were scored.
+ */
+export function chooseSprites(own: Scored, others: Scored[]): Scored {
+  const sprites: Record<string, string> = {};
+  const scores: Record<string, number> = {};
+  for (const source of [own, ...others]) {
+    for (const [key, url] of Object.entries(source.sprites)) {
+      const score = source.scores[key] ?? 0;
+      if (key in sprites && (scores[key] >= WHOLE_CUTOUT || score <= scores[key])) continue;
+      sprites[key] = url;
+      scores[key] = score;
+    }
+  }
+  return { sprites, scores };
+}
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class LocalLibrary {
@@ -220,12 +244,15 @@ export class LocalLibrary {
   }
 
   private async bookArtwork(bookId: string): Promise<Sprites> {
-    return readJson<Sprites>(this.store, `${this.dir(bookId)}/sprites.json`, { pieces: {}, scanned: false });
+    const pool = await readJson<Sprites>(this.store, `${this.dir(bookId)}/sprites.json`, emptyPool());
+    return pool.art === ART_VERSION ? pool : emptyPool();
   }
 
-  async rememberArtwork(bookId: string, recovered: { sprites: Record<string, string>; scores: Record<string, number> }[]) {
+  async rememberArtwork(bookId: string, recovered: Scored[]) {
     if (!recovered.length) return;
-    await updateJson<Sprites>(this.store, `${this.dir(bookId)}/sprites.json`, { pieces: {}, scanned: false }, (pool) => {
+    await updateJson<Sprites>(this.store, `${this.dir(bookId)}/sprites.json`, emptyPool(), (stored) => {
+      // Pieces cut by an older method are scored differently; start again.
+      const pool = stored.art === ART_VERSION ? stored : emptyPool();
       pool.pieces ??= {};
       for (const art of recovered) {
         for (const [key, name] of Object.entries(art.sprites)) {
@@ -300,7 +327,7 @@ export class LocalLibrary {
         await writeJson(this.store, `${dir}/glyphs.json`, { generation, last, learner: GLYPH_VERSION, boards: result.boards, changed: result.changed });
         if (result.model) {
           // Cutouts gathered so far may be filed under the wrong side.
-          await writeJson(this.store, `${dir}/sprites.json`, { pieces: {}, scanned: false });
+          await writeJson(this.store, `${dir}/sprites.json`, emptyPool());
           for (const index of sampled) {
             await this.yieldToReader();
             try {
@@ -312,7 +339,7 @@ export class LocalLibrary {
           }
         }
       }
-      await updateJson<Sprites>(this.store, `${dir}/sprites.json`, { pieces: {}, scanned: false }, (data) => ({ ...data, scanned: true }));
+      await updateJson<Sprites>(this.store, `${dir}/sprites.json`, emptyPool(), (data) => ({ ...(data.art === ART_VERSION ? data : emptyPool()), scanned: true }));
     })()
       .catch((error) => console.error(`Artwork scan failed for ${bookId}`, error))
       .finally(() => this.scans.delete(bookId));
@@ -344,7 +371,7 @@ export class LocalLibrary {
     const record = await this.record(bookId);
     if (!(index >= 0 && index < record.pageCount)) throw new ApiError(404, "Page not found");
     const dir = this.dir(bookId);
-    const cachedPath = `${dir}/page-${index}-v4.json`;
+    const cachedPath = `${dir}/page-${index}-v${ART_VERSION}.json`;
     return this.serially(`${bookId}:${index}`, async () => {
       const [generation, model] = await this.bookGlyphs(bookId);
       if (!collect) {
@@ -377,12 +404,12 @@ export class LocalLibrary {
             `${missed} possible diagram${missed !== 1 ? "s" : ""} could not be read confidently and ${missed !== 1 ? "are" : "is"} not playable yet.`,
           );
         }
-        const confident: { sprites: Record<string, string>; scores: Record<string, number> }[] = [];
+        const confident: Scored[] = [];
         for (const [k, board] of result.boards.entries()) {
           const id = ids[k];
           const art = result.art[k];
           if (board.unread) {
-            const name = `${id}-v4${generation ? `g${generation}` : ""}-original.png`;
+            const name = `${id}-v${ART_VERSION}${generation ? `g${generation}` : ""}-original.png`;
             await this.store.write(`${assets}/${name}`, art.original);
             boards.push({
               ...board,
@@ -394,7 +421,7 @@ export class LocalLibrary {
             });
             continue;
           }
-          const saved = await this.saveArt(bookId, art, `${id}-v4${generation ? `g${generation}` : ""}`);
+          const saved = await this.saveArt(bookId, art, `${id}-v${ART_VERSION}${generation ? `g${generation}` : ""}`);
           if (!board.needsReview) confident.push(saved);
           const boardWarnings = board.turnSource === "unknown" ? ["White is assumed to move; change the turn if the book says otherwise."] : [];
           boardWarnings.push("Castling and en passant are not inferred from a diagram. Board orientation assumes White at the bottom.");
@@ -405,12 +432,18 @@ export class LocalLibrary {
             originalUrl: prefix + saved.originalUrl,
             backgroundUrl: prefix + saved.backgroundUrl,
             sprites: Object.fromEntries(Object.entries(saved.sprites).map(([key, name]) => [key, prefix + name])),
+            spriteScores: saved.scores,
             warnings: boardWarnings,
           });
         }
-        // All diagrams on a page share a style in most books.
-        const pageSprites = Object.assign({}, ...boards.map((board) => board.sprites));
-        for (const board of boards) if (!board.unread) board.sprites = { ...pageSprites, ...board.sprites };
+        // All diagrams on a page share a style in most books, so a broken cutout borrows a neighbour's.
+        const scored = boards.map((board) => ({ sprites: board.sprites, scores: board.spriteScores ?? {} }));
+        for (const [k, board] of boards.entries()) {
+          if (board.unread) continue;
+          const chosen = chooseSprites(scored[k], scored.filter((_, j) => j !== k));
+          board.sprites = chosen.sprites;
+          board.spriteScores = chosen.scores;
+        }
         // Only confident readings teach the book-wide set of pieces.
         await this.rememberArtwork(bookId, confident);
       }
@@ -429,10 +462,13 @@ export class LocalLibrary {
       };
       await writeJson(this.store, cachedPath, page);
       // Cutouts from the reading this one replaces are no longer referenced.
-      const current = new RegExp(`^p${index}-b\\d+-v4${generation ? `g${generation}` : ""}-`);
-      const any = new RegExp(`^p${index}-b\\d+-v4(g\\d+)?-`);
+      const current = new RegExp(`^p${index}-b\\d+-v${ART_VERSION}${generation ? `g${generation}` : ""}-`);
+      const any = new RegExp(`^p${index}-b\\d+-v\\d+(g\\d+)?-`);
       for (const name of await this.store.list(assets)) {
         if (any.test(name) && !current.test(name)) await this.store.remove(`${assets}/${name}`);
+      }
+      for (let version = 1; version < ART_VERSION; version++) {
+        if (await this.store.exists(`${dir}/page-${index}-v${version}.json`)) await this.store.remove(`${dir}/page-${index}-v${version}.json`);
       }
       return { ...page, samples: result.samples };
     });
@@ -488,7 +524,11 @@ export class LocalLibrary {
     const page = structuredClone(processed) as PageRecord;
     const prefix = this.assetPrefix(bookId);
     page.imageUrl = `/api/books/${bookId}/pages/${index}/image`;
-    const shared = Object.fromEntries(Object.entries((await this.bookArtwork(bookId)).pieces ?? {}).map(([key, entry]) => [key, prefix + entry.file]));
+    const pieces = Object.entries((await this.bookArtwork(bookId)).pieces ?? {});
+    const shared: Scored = {
+      sprites: Object.fromEntries(pieces.map(([key, entry]) => [key, prefix + entry.file])),
+      scores: Object.fromEntries(pieces.map(([key, entry]) => [key, entry.score])),
+    };
     return this.applyCorrections(bookId, prefix, page, shared);
   }
 
@@ -498,10 +538,11 @@ export class LocalLibrary {
   }
 
   /** Overlay saved corrections and shared book artwork on a recognised page. */
-  private async applyCorrections(bookId: string, prefix: string, page: PageRecord, shared: Record<string, string>) {
+  private async applyCorrections(bookId: string, prefix: string, page: PageRecord, shared: Scored) {
     const corrections = await readJson<Record<string, Correction>>(this.store, `${this.dir(bookId)}/corrections.json`, {});
     for (const board of page.boards) {
-      board.sprites = { ...shared, ...board.sprites };
+      board.sprites = chooseSprites({ sprites: board.sprites, scores: board.spriteScores ?? {} }, [shared]).sprites;
+      delete board.spriteScores;
       const saved = corrections[board.id];
       if (!saved) continue;
       const rows = saved.rows ?? board.rows;
@@ -515,8 +556,10 @@ export class LocalLibrary {
         Object.assign(board, { rows, corrected: true, needsReview: false, unread: false, uncertain: [] });
         if (saved.art) {
           board.backgroundUrl = prefix + saved.art.backgroundUrl;
-          // Recognised cutouts may carry the mistake being corrected.
-          board.sprites = { ...board.sprites, ...shared, ...Object.fromEntries(Object.entries(saved.art.sprites).map(([key, name]) => [key, prefix + name])) };
+          // Recognised cutouts may carry the mistake being corrected, so they are not offered.
+          const corrected = { sprites: Object.fromEntries(Object.entries(saved.art.sprites).map(([key, name]) => [key, prefix + name])), scores: saved.art.scores ?? {} };
+          // They still stand in for a piece the correction could not cut out.
+          board.sprites = { ...board.sprites, ...chooseSprites(corrected, [shared]).sprites };
         }
       } else if (saved.orientation) board.corrected = true;
       board.warnings = (board.warnings ?? []).filter(
@@ -585,7 +628,7 @@ export class LocalLibrary {
       const stored = await this.saveArt(bookId, art, `${diagramId}-c${token}`);
       // A position the reader confirmed is the best source of book artwork.
       await this.rememberArtwork(bookId, [stored]);
-      saved.art = { backgroundUrl: stored.backgroundUrl, sprites: stored.sprites };
+      saved.art = { backgroundUrl: stored.backgroundUrl, sprites: stored.sprites, scores: stored.scores };
     }
     saved.updated = now();
     await updateJson<Record<string, Correction>>(this.store, `${dir}/corrections.json`, {}, (data) => ({ ...data, [diagramId]: saved }));

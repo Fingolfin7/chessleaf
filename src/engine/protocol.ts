@@ -15,6 +15,9 @@ export type BoardResult = {
   unread?: boolean;
 };
 
+/** Cutouts at least this whole are trusted as they are; their scores run from here to 1. */
+export const WHOLE_CUTOUT = 0.6;
+
 export type ArtResult = {
   original: Uint8Array;
   background: Uint8Array;

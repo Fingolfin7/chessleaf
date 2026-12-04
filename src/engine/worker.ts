@@ -167,3 +167,5 @@ self.onmessage = async (event: MessageEvent<{ id: number; request: Request }>) =
     self.postMessage({ id, error: message, known: error instanceof BookError });
   }
 };
+// Messages sent before this point were dropped; the reader waits for this.
+self.postMessage({ listening: true });

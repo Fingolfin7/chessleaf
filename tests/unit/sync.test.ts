@@ -22,7 +22,7 @@ async function addBook(store: MemoryStore, title = "Endgames") {
   await store.write(`${dir}/source.pdf`, bytes);
   await writeJson(store, `${dir}/book.json`, { id, title, pageCount: 9, format: "PDF", initialPage: 0, source: `${dir}/source.pdf`, opened: 1000 });
   // Worked out on each device; never sent.
-  await writeJson(store, `${dir}/page-1-v4.json`, { boards: [] });
+  await writeJson(store, `${dir}/page-1-v6.json`, { boards: [] });
   return { id, dir };
 }
 
@@ -47,7 +47,7 @@ test("a library arrives whole on a new device", async () => {
   for (const file of ["book.json", "progress.json", "corrections.json", "analysis.json", "lines.json", "source.pdf", "assets/p1-b0-cabc-wK.png"]) {
     assert.deepEqual(b.store.files.get(`${dir}/${file}`), a.store.files.get(`${dir}/${file}`), file);
   }
-  assert.equal(b.store.files.has(`${dir}/page-1-v4.json`), false);
+  assert.equal(b.store.files.has(`${dir}/page-1-v6.json`), false);
   assert.equal((await readJson<{ id: string }>(b.store, `${dir}/book.json`, { id: "" })).id, id);
 
   // Nothing left to do afterwards, in either direction.

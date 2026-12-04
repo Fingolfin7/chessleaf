@@ -25,6 +25,7 @@ import {
 } from "./cv";
 import { applyGlyphs, boardTiles, type GlyphModel, type TileGrid } from "./glyphs";
 import { argmax, mean, mean32, median, pyRound } from "./np";
+import { WHOLE_CUTOUT } from "./protocol";
 
 export const LABELS = "1KQRBNPkqrbnp";
 export type Rect = [number, number, number, number];
@@ -573,43 +574,116 @@ export function alignedTemplate(target: Image8, samples: Image8[]): Image8 {
   return { width: w, height: h, channels: target.channels, data: new Uint8Array(target.data.length).fill(255) };
 }
 
-/** Recover a solid piece silhouette, retaining white interior and black ink. */
-export function pieceAlpha(tile: Image8, background: Image8): Image8 {
-  const c = cv();
-  const a = toGray(tile);
-  const b = toGray(background);
-  const { width: w, height: h } = a;
+/**
+ * How far each pixel of a square is from the empty square behind it: the
+ * largest difference in any colour, so a white piece on cream paper still
+ * stands out where its grey would not. (On a saturated square this also
+ * takes in the soft edge of a dark piece, a slight fringe; measuring by
+ * brightness instead loses thin outlines such as Colle's.)
+ */
+function colourDistance(tile: Image8, background: Image8): Uint8Array {
+  const { width: w, height: h, channels } = tile;
+  const out = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    let most = 0;
+    for (let k = 0; k < Math.min(3, channels); k++) most = Math.max(most, Math.abs(tile.data[i * channels + k] - background.data[i * channels + k]));
+    out[i] = most;
+  }
+  return out;
+}
+
+/** Below this a cutout has lost much of its piece, not just its spikes. */
+const BROKEN_CUTOUT = 0.45;
+
+/**
+ * Recover a solid piece silhouette, retaining white interior and black ink,
+ * and say how whole it is.
+ *
+ * Ink is whatever differs from the matched empty square by more than that
+ * square's own noise: the edge of a square holds little of its piece, so its
+ * differences show how well the empty square lines up. Clean colour boards
+ * get a low threshold, hatched ones keep a high one. Gaps in a thin printed
+ * outline are closed before the outline is filled, more widely if the piece
+ * would otherwise come out broken.
+ *
+ * The quality, from 0 to 1, is the filled area against the convex hull of
+ * everything that looked like the piece, including stretches of outline that
+ * could not be filled. A whole piece scores well above a half; one that kept
+ * only its base or scraps of its outline scores far lower; nothing scores 0.
+ */
+export function cutPiece(tile: Image8, background: Image8): { alpha: Image8; quality: number } {
+  const distance = colourDistance(tile, background);
+  const { width: w, height: h } = tile;
   const mask = grayImage(w, h);
   const margin = Math.max(2, pyRound(w * 0.09));
+  const edge: number[] = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (y < margin || y >= h - margin || x < margin || x >= w - margin) edge.push(distance[y * w + x]);
+    }
+  }
+  edge.sort((p, q) => p - q);
+  const noise = edge[Math.floor(edge.length * 0.9)] ?? 0;
+  const threshold = Math.min(70, Math.max(32, noise * 2));
   for (let y = margin; y < h - margin; y++) {
     for (let x = margin; x < w - margin; x++) {
       const i = y * w + x;
-      mask.data[i] = Math.abs(a.data[i] - b.data[i]) > 70 ? 255 : 0;
+      mask.data[i] = distance[i] > threshold ? 255 : 0;
     }
   }
+  // A wider reach closes wider gaps in an outline, but also fills between a
+  // crown's points or joins hatching, so it is tried only on a clearly broken
+  // cutout and kept only if it makes the piece whole.
+  const first = fillOutline(mask, 3);
+  if (first.quality >= BROKEN_CUTOUT) return first;
+  for (const scale of [0.08, 0.12, 0.16]) {
+    const wider = fillOutline(mask, Math.max(3, pyRound(w * scale)));
+    if (wider.quality >= WHOLE_CUTOUT) return wider;
+  }
+  return first;
+}
+
+function fillOutline(mask: Image8, reach: number): { alpha: Image8; quality: number } {
+  const c = cv();
+  const { width: w, height: h } = mask;
   const src = toMat(mask);
   const closed = new c.Mat();
-  const kernel = c.Mat.ones(3, 3, c.CV_8U);
+  const kernel = c.getStructuringElement(reach > 3 ? c.MORPH_ELLIPSE : c.MORPH_RECT, new c.Size(reach, reach));
   c.morphologyEx(src, closed, c.MORPH_CLOSE, kernel, new c.Point(-1, -1), 1, c.BORDER_CONSTANT, c.morphologyDefaultBorderValue());
   const contours = new c.MatVector();
   const hierarchy = new c.Mat();
   c.findContours(closed, contours, hierarchy, c.RETR_EXTERNAL, c.CHAIN_APPROX_SIMPLE);
   const alpha = c.Mat.zeros(h, w, c.CV_8UC1);
+  let filled = 0;
+  const seen: number[] = [];
   for (let i = 0; i < contours.size(); i++) {
     const contour = contours.get(i);
     const box = c.boundingRect(contour);
     const area = c.contourArea(contour);
+    const central = !(box.x + box.width < w * 0.25 || box.x > w * 0.75 || box.y + box.height < h * 0.2 || box.y > h * 0.9);
+    // A long stroke counts towards the piece's extent even when it encloses nothing.
+    if (central && Math.max(box.width, box.height) >= w * 0.2) seen.push(...contour.data32S);
     contour.delete();
-    if (area < w * h * 0.014) continue;
-    if (box.x + box.width < w * 0.25 || box.x > w * 0.75 || box.y + box.height < h * 0.2 || box.y > h * 0.9) continue;
+    if (area < w * h * 0.014 || !central) continue;
     c.drawContours(alpha, contours, i, new c.Scalar(255), -1);
+    filled += area;
+  }
+  let quality = 0;
+  if (filled > 0 && seen.length >= 6) {
+    const points = c.matFromArray(seen.length / 2, 1, c.CV_32SC2, seen);
+    const hull = new c.Mat();
+    c.convexHull(points, hull, false, true);
+    const extent = c.contourArea(hull);
+    if (extent > 0) quality = Math.min(1, filled / extent);
+    points.delete();
+    hull.delete();
   }
   // A small expansion retains anti-aliased edges but not a square of hatching.
   const grown = new c.Mat();
   const small = c.Mat.ones(2, 2, c.CV_8U);
   c.dilate(alpha, grown, small, new c.Point(-1, -1), 1, c.BORDER_CONSTANT, c.morphologyDefaultBorderValue());
   for (const m of [src, closed, kernel, contours, hierarchy, alpha, small]) m.delete();
-  return fromMat(grown);
+  return { alpha: fromMat(grown), quality };
 }
 
 export type Artwork = {
@@ -642,15 +716,16 @@ export function recoverArt(rgb: Image8, rect: Rect, labels: Labels): Artwork {
       for (let yy = 0; yy < size; yy++) {
         background.data.set(bg.data.subarray(yy * size * channels, (yy + 1) * size * channels), ((r * size + yy) * board.width + c * size) * channels);
       }
-      const alpha = pieceAlpha(piece, bg);
+      const { alpha, quality: whole } = cutPiece(piece, bg);
       const rgba = new Uint8Array(size * size * 4);
       for (let i = 0; i < size * size; i++) {
         rgba.set(piece.data.subarray(i * channels, i * channels + 3), i * 4);
         rgba[i * 4 + 3] = alpha.data[i];
       }
       const key = (label === label.toUpperCase() ? "w" : "b") + label.toUpperCase();
-      // A clean light-square example generally makes a better movable cutout.
-      const quality = mean(bg.data);
+      // A whole cutout beats a broken one; among whole ones the plainest square
+      // wins, since one cut from hatching can carry some of it along.
+      const quality = whole >= WHOLE_CUTOUT ? WHOLE_CUTOUT + ((1 - WHOLE_CUTOUT) * mean(bg.data)) / 255 : Math.round(whole * 100) / 100;
       if (!(key in sprites) || quality > scores[key]) {
         sprites[key] = { width: size, height: size, channels: 4, data: rgba };
         scores[key] = quality;
