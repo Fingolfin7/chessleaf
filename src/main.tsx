@@ -32,7 +32,7 @@ import { PositionEditor } from "./PositionEditor";
 import { Library, type LibraryBook } from "./Library";
 import { useEngine } from "./useEngine";
 import { EnginePanel, EvaluationBar } from "./EnginePanel";
-import { PageNavigation } from "./PageNavigation";
+import { PageNavigation, type PageFit } from "./PageNavigation";
 import type { ReaderPage as Page } from "./readerPage";
 import { localPagePicture, startLocalLibrary } from "./local";
 import { LIBRARY_CHANGED } from "./LibrarySync";
@@ -76,6 +76,13 @@ function preloadImage(url: string | Promise<string>) {
     .catch(() => {
       /* Only a head start; the page itself reports problems. */
     });
+}
+/** A page's shape ("width/height"), for the stylesheet to fit it to the window. */
+function pageSize(shape: string) {
+  return {
+    aspectRatio: shape,
+    "--page-aspect": shape.replace("/", " / "),
+  } as React.CSSProperties;
 }
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -148,6 +155,19 @@ function App() {
     contextRef = useRef(""),
     prefetched = useRef(new Map<string, Prefetched>()),
     pageAspect = useRef("");
+  const [fit, setFit] = useState<PageFit>(() => {
+    try {
+      return localStorage.getItem("chessleaf:pageFit") === "width" ? "width" : "page";
+    } catch {
+      return "page";
+    }
+  });
+  const chooseFit = (next: PageFit) => {
+    setFit(next);
+    try {
+      localStorage.setItem("chessleaf:pageFit", next);
+    } catch {}
+  };
   contextRef.current = `${book?.id}:${index}:${active}`;
   const current = active ? statuses[active] : null;
   const activeDiagram = page?.boards.find((d) => d.id === active);
@@ -702,7 +722,7 @@ function App() {
         />
       </header>
       <main
-        className={`${active ? "has-active-diagram" : ""} ${(sourceOpen && parsed) || ownLine.length ? "has-source-line" : ""}`}
+        className={`fit-${fit} ${active ? "has-active-diagram" : ""} ${(sourceOpen && parsed) || ownLine.length ? "has-source-line" : ""}`}
       >
         {!active && saveNotice}
         {book && (
@@ -717,6 +737,8 @@ function App() {
               last={book.pageCount - 1}
               pageCount={book.pageCount}
               onPage={setIndex}
+              fit={fit}
+              onFit={chooseFit}
             />
           </section>
         )}
@@ -743,7 +765,7 @@ function App() {
                 className="book-page is-loading"
                 style={
                   pageAspect.current
-                    ? { aspectRatio: pageAspect.current }
+                    ? pageSize(pageAspect.current)
                     : undefined
                 }
               >
@@ -852,7 +874,7 @@ function App() {
             <div className="page-desk">
               <div
                 className="book-page"
-                style={{ aspectRatio: `${page.width}/${page.height}` }}
+                style={pageSize(`${page.width}/${page.height}`)}
               >
                 <img
                   className="page-image"

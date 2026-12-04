@@ -188,7 +188,12 @@ The user decided (see `docs/local-first-plan.md`) to replace the hosted web app 
 - `src/local/sync.ts`: what the reader made (book records, progress, corrections, analysis, saved passages) is split into records keyed `book/<id>`, `progress/<id>`, `correction/<id>/<diagram>`, `analysis/<id>/<diagram>`, `line/<id>/<link>`. Each device stamps a record when it sees it change (the record's own `updated`/`opened`/`createdAt` time where it has one), later stamp wins, deletions travel as tombstones, state in `sync/state.json`. Book files and correction pictures follow as files; a book must hash to its id. Page readings, glyphs and artwork are rebuilt where needed.
 - `src-tauri/src/sync.rs`: the computer listens on port 47813 (any free port if taken) while phone sync is on; bearer pairing code; files stream from and to AppData in Rust with the hash check; manifest/records/apply are handed to the app's JS over a Tauri event and answered with `sync_reply`.
 - `src/local/syncService.ts` + `src/LibrarySync.tsx` (Settings): the computer shows address and a 12-letter code; the phone pairs once, syncs on opening and with "Sync now". Device settings live in `private/sync.json` and never sync.
+- QR pairing (`src/SyncQr.tsx`): the computer also shows `chessleaf://pair?address=…&code=…` as a QR code (`qrcode`, drawn as SVG); on the phone "Scan the code" opens the back camera (`getUserMedia`), reads frames with `jsqr` a few times a second, and pairs with what it finds. Typing the address and code still works. Android asks for the camera on first scan: `CAMERA` is in the app manifest and Tauri's WebView client requests it when the page does.
 - Tests: `npx tsx --test tests/unit/sync.test.ts` (merge, tombstones, last change wins, damaged files, pairing over a fake network).
+
+### Page size
+
+The page used to stay 800px wide whatever the window. It now fits the whole page in the window's height (never narrower than 360px, never wider than the column; `--page-aspect` is set on `.book-page` from the page's shape, `--page-chrome` on `main` is the height above it). "Fit width" beside the page numbers fills the column instead, which grows to 72% of a wide window; the choice is kept in `localStorage` (`chessleaf:pageFit`). Phones always fill the width and hide the switch.
 
 ### Passages and AI (step 5, first part)
 
@@ -210,7 +215,7 @@ Reported on Colle: after a move, white pieces showed as outline scraps. Python c
 ## Next work (local-first)
 
 1. **Remaining piece pictures.** My System (Nimzowitsch, `nimzowitsch_-_my_system.pdf`) has every diagram flagged for review, so it learns no piece set and shows each diagram's own cutouts; better reading there would fix it. Averbakh keeps some hatched-square cutouts; Korchnoi's white king carries a little hatching; a dark piece cut from an orange square has a slight fringe (Smirnov, Hellsten). If a long tail matters, train a small segmentation model: about 100k to 500k parameters on 64-pixel squares, run with onnxruntime-web, piece type as an extra input; train on synthetic boards (free piece sets drawn on plain and hatched squares, with blur, downscaling, halftone and scanner noise) and validate on a small hand-labelled set from real books.
-2. Time the Android app on a real phone; test MOBI; QR pairing; keep both sides of a conflicting correction; per-book "Download from device"; local OCR.
+2. Time the Android app on a real phone; test MOBI; keep both sides of a conflicting correction; per-book "Download from device"; local OCR.
 
 ## Historical local development (Python server)
 

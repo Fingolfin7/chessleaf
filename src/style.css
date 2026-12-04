@@ -54,6 +54,12 @@ button.primary {
 a {
   color: inherit;
 }
+main.fit-width {
+  max-width: max(1160px, 72vw);
+}
+main.fit-width .book-page {
+  width: 100%;
+}
 main {
   max-width: 1160px;
   margin: auto;
@@ -135,6 +141,11 @@ h1 {
 .page-nav label {
   font-size: 13px;
 }
+.page-nav button.page-fit {
+  font-size: 13px;
+  padding: 5px 10px;
+  margin-left: 6px;
+}
 .page-nav input {
   width: 56px;
   border: 1px solid #c9d3d8;
@@ -177,8 +188,14 @@ h1 {
 }
 .book-page {
   position: relative;
-  width: 100%;
-  max-width: 800px;
+  /* The whole page fits the window's height, never wider than the column. */
+  width: min(
+    100%,
+    max(
+      360px,
+      calc((100dvh - var(--page-chrome)) * var(--page-aspect, 0.7))
+    )
+  );
   background: white;
   box-shadow: 0 4px 24px #24363f16;
   isolation: isolate;
@@ -204,6 +221,8 @@ h1 {
 /* The enlarged board always ends above the study bar, however tall it grows. */
 main {
   --study-bar: 96px;
+  /* Window height taken by the bar, the book heading and the page hint. */
+  --page-chrome: 228px;
 }
 main.has-source-line {
   --study-bar: 170px;
@@ -461,6 +480,10 @@ select {
   .page-nav {
     width: 100%;
     justify-content: center;
+  }
+  /* A phone's page already fills its width. */
+  .page-nav button.page-fit {
+    display: none;
   }
   .page-hint {
     font-size: 11px;

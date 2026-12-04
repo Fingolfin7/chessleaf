@@ -1,15 +1,22 @@
+/** "page" shows the whole page in the window; "width" fills the reading column. */
+export type PageFit = "page" | "width";
+
 export function PageNavigation({
   bookId,
   index,
   last,
   pageCount,
   onPage,
+  fit,
+  onFit,
 }: {
   bookId: string;
   index: number;
   last: number;
   pageCount: number;
   onPage: (index: number) => void;
+  fit: PageFit;
+  onFit: (fit: PageFit) => void;
 }) {
   return (
     <nav className="page-nav" aria-label="Pages">
@@ -49,6 +56,14 @@ export function PageNavigation({
         onClick={() => onPage(index + 1)}
       >
         ›
+      </button>
+      <button
+        type="button"
+        className="page-fit"
+        title={fit === "page" ? "Fill the width; scroll down the page" : "Fit the whole page in the window"}
+        onClick={() => onFit(fit === "page" ? "width" : "page")}
+      >
+        {fit === "page" ? "Fit width" : "Whole page"}
       </button>
     </nav>
   );

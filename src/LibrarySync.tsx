@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { PairingCode, PairingScanner } from "./SyncQr";
 
 type Report = { sent: number; received: number; files: number; missing: string[] };
 type ComputerStatus = { role: "computer"; enabled: boolean; address: string | null; code: string | null };
@@ -42,6 +43,7 @@ export function LibrarySync() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [scanning, setScanning] = useState(false);
 
   useEffect(() => {
     call<Status>("/api/sync").then(setStatus, () => setStatus(null));
@@ -60,6 +62,14 @@ export function LibrarySync() {
       setBusy(false);
     }
   }
+
+  const pair = useCallback((found: { address: string; code: string }) => {
+    setScanning(false);
+    setAddress(found.address);
+    setCode(found.code);
+    act(() => call<Status>("/api/sync/pair", { method: "PUT", body: JSON.stringify(found) }), true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (!status) return null;
 
@@ -90,7 +100,9 @@ export function LibrarySync() {
         </label>
         {status.enabled && status.address && status.code && (
           <div className="login-instructions">
-            <p>On the phone, open Settings and enter:</p>
+            <p>On the phone, open Settings and scan this code:</p>
+            <PairingCode address={status.address} code={status.code} />
+            <p>Or enter:</p>
             <span>Computer address</span>
             <code>{status.address}</code>
             <span>Pairing code</span>
@@ -150,6 +162,8 @@ export function LibrarySync() {
             </button>
           </div>
         </>
+      ) : scanning ? (
+        <PairingScanner onFound={pair} onCancel={() => setScanning(false)} />
       ) : (
         <form
           onSubmit={(e) => {
@@ -165,9 +179,13 @@ export function LibrarySync() {
           }}
         >
           <p>
-            On the computer, open Chessleaf’s Settings and turn on phone sync.
-            Enter the address and code it shows.
+            On the computer, open Chessleaf’s Settings and turn on phone sync,
+            then scan the code it shows.
           </p>
+          <button type="button" className="primary" disabled={busy} onClick={() => setScanning(true)}>
+            {busy ? "Syncing…" : "Scan the code"}
+          </button>
+          <p>Or enter the address and code it shows:</p>
           <label>
             Computer address
             <input
@@ -192,8 +210,8 @@ export function LibrarySync() {
               required
             />
           </label>
-          <button type="submit" className="primary" disabled={busy}>
-            {busy ? "Syncing…" : "Pair and sync"}
+          <button type="submit" disabled={busy}>
+            Pair and sync
           </button>
         </form>
       )}

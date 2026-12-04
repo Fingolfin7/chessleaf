@@ -146,3 +146,25 @@
   flex-wrap: wrap;
   gap: 10px;
 }
+.sync-qr {
+  display: block;
+  width: min(220px, 70vw);
+  aspect-ratio: 1;
+  margin: 6px 0 4px;
+  background: #fff;
+  border-radius: 6px;
+  image-rendering: pixelated;
+}
+.sync-scanner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sync-scanner video {
+  width: 100%;
+  max-height: 55vh;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #000;
+}
