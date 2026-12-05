@@ -3,7 +3,9 @@
 
 Chessleaf is a chess-book reader for Windows and Android. Import a PDF, scanned PDF, EPUB, or DRM-free MOBI and play on the author’s printed diagrams. Correct a position, follow a passage, or save your own variations. Stockfish can analyze a position on the device when you turn it on.
 
-![Moving pieces on an original Chessleaf study page](docs/chessleaf-demo.gif)
+![Chessleaf on Windows opening Silman's Diagram 11 and playing Nxf7](docs/chessleaf-windows-walkthrough.gif)
+
+[Watch the full Windows walkthrough (MP4)](docs/chessleaf-windows-walkthrough.mp4). The demo uses two diagram excerpts from Jeremy Silman's *How to Reassess Your Chess*.
 
 Books, reading progress, diagram corrections, saved analysis, and linked passages live on the device. Reading and Stockfish work offline.
 
