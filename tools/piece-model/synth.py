@@ -357,6 +357,11 @@ def make_board(rng, sets, positions=None, out=512, render=96):
     scale = out / (8 * size)
     canvas = cv2.resize(canvas, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     full_sil = cv2.resize(full_sil, (canvas.shape[1], canvas.shape[0]), interpolation=cv2.INTER_AREA)
+    rect = tuple(int(round(v * scale)) for v in (pad, pad, 8 * size, 8 * size))
+    _, _, washed = hide_invisible(canvas, labels, full_sil.copy(), rect)
+    if washed:
+        # A piece the printing wiped out makes an impossible example; draw another board.
+        return make_board(rng, sets, positions, out, render)
     return canvas, labels, full_sil, tuple(int(round(v * scale)) for v in (pad, pad, 8 * size, 8 * size)), st
 
 
@@ -374,3 +379,35 @@ if __name__ == "__main__":
         tiles.append(np.concatenate([grid, over], axis=1))
     rows = [np.concatenate(tiles[i:i + 2], axis=1) for i in range(0, 16, 2)]
     Image.fromarray(np.concatenate(rows, axis=0)).save(sys.argv[2])
+
+
+def hide_invisible(img, labels, sil, rect):
+    """Pieces the printing wiped out (a pale piece on a pale square) become empty squares."""
+    x, y, w, h = rect
+    gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    grid = gray[y:y + h, x:x + w]
+    labels = list(labels)
+    changed = 0
+    for i, lab in enumerate(labels):
+        if lab == "1":
+            continue
+        r, c = divmod(i, 8)
+        y0, y1 = int(y + r * h / 8), int(y + (r + 1) * h / 8)
+        x0, x1 = int(x + c * w / 8), int(x + (c + 1) * w / 8)
+        tile = gray[y0:y1, x0:x1]
+        m = sil[y0:y1, x0:x1] > 0.5
+        if m.sum() < 4:
+            labels[i] = "1"
+            sil[y0:y1, x0:x1] = 0
+            changed += 1
+            continue
+        inside = tile[m]
+        outside = tile[~m] if (~m).sum() > 4 else tile.ravel()
+        edge = cv2.morphologyEx(m.astype(np.uint8), cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
+        # Visible if the piece's outline or body differs from the square around it.
+        contrast = max(abs(float(np.median(inside)) - float(np.median(outside))), float(np.percentile(np.abs(tile[edge] - np.median(outside)), 75)) if edge.any() else 0)
+        if contrast < 18 and tile.std() < 10:
+            labels[i] = "1"
+            sil[y0:y1, x0:x1] = 0
+            changed += 1
+    return labels, sil, changed
