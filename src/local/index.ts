@@ -25,7 +25,7 @@ export async function startLocalLibrary() {
   const passages = passageRoutes(library, store, ai ? { httpFetch: ai.tauriHttpFetch, secrets: ai.tauriSecrets } : {});
   installFetch(createRouter(library, store, [...passages, ...sync.routes()]));
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) library?.cancelReadAhead();
+    if (document.hidden) library?.cancelReadAhead(false);
   });
   void sync.start();
 }

@@ -103,7 +103,8 @@ export function renderPage(book: OpenBook, index: number, tile = 64): RenderedPa
   const bounds = page.getBounds() as Rect;
   const scale = pageScale(bounds[2] - bounds[0], bounds[3] - bounds[1]);
   const list = page.toDisplayList(true);
-  const pixmap = list.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, false);
+  // The render is kept as a MuPDF pixmap until recognition needs its pixels, then only as the copy.
+  let rendered: mupdf.Pixmap | null = list.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, false);
   let rgb: Image8 | undefined;
   let stretches: number[] | undefined;
   const listBounds = list.getBounds();
@@ -151,8 +152,19 @@ export function renderPage(book: OpenBook, index: number, tile = 64): RenderedPa
   };
   return {
     index,
-    get rgb() { return rgb ??= copyPixels(pixmap); },
-    picture: () => ({ width: pixmap.getWidth(), height: pixmap.getHeight(), image: pixmap.asPNG() }),
+    get rgb() {
+      if (!rgb && rendered) {
+        rgb = copyPixels(rendered);
+        rendered.destroy();
+        rendered = null;
+      }
+      if (!rgb) throw new Error("This page has been closed.");
+      return rgb;
+    },
+    picture: () =>
+      rendered
+        ? { width: rendered.getWidth(), height: rendered.getHeight(), image: rendered.asPNG() }
+        : { width: rgb!.width, height: rgb!.height, image: encodePng(rgb!) },
     scale,
     bounds,
     detail,
@@ -160,7 +172,8 @@ export function renderPage(book: OpenBook, index: number, tile = 64): RenderedPa
     get stretches() { return stretches ??= stretchesOf(page); },
     page,
     close: () => {
-      pixmap.destroy();
+      rendered?.destroy();
+      rendered = null;
       list.destroy();
       page.destroy();
     },

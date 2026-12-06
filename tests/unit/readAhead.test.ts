@@ -19,6 +19,9 @@ test("turning to the page being read ahead keeps that work, and jumping cancels 
   assert.equal(started.length, 1);
   library.prioritizePage("book", 6);
   assert.equal(started[0].signal.aborted, false);
+  // Hiding the app keeps a read the reader has turned to.
+  library.cancelReadAhead(false);
+  assert.equal(started[0].signal.aborted, false);
 
   library.prioritizePage("book", 16);
   assert.equal(started[0].signal.aborted, true);
@@ -27,7 +30,7 @@ test("turning to the page being read ahead keeps that work, and jumping cancels 
   assert.equal(started.length, 2);
   assert.equal(started[1].signal.aborted, false);
 
-  library.cancelReadAhead();
+  library.cancelReadAhead(false);
   assert.equal(started[1].signal.aborted, true);
   await afterJump;
 });

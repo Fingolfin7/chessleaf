@@ -24,18 +24,21 @@ export class Engine {
    * is sent until it says it is listening.
    */
   private listening: Promise<void> | null = null;
+  /** Called after the worker stops; the next request starts a new one, which has no books open. */
+  onStopped?: () => void;
 
   private start() {
-    this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    this.worker = worker;
     const inference = new MessageChannel();
     const releaseInference = serveBoardModel(inference.port1);
     let heard: () => void = () => {};
     let failed: (error: Error) => void = () => {};
     this.listening = new Promise((resolve, reject) => ((heard = resolve), (failed = reject)));
     this.listening.catch(() => {});
-    this.worker.onmessage = (event: MessageEvent<{ id: number; result?: unknown; error?: string; known?: boolean; listening?: boolean }>) => {
+    worker.onmessage = (event: MessageEvent<{ id: number; result?: unknown; error?: string; known?: boolean; listening?: boolean }>) => {
       if (event.data.listening) {
-        this.worker!.postMessage({ inference: inference.port2 }, [inference.port2]);
+        worker.postMessage({ inference: inference.port2 }, [inference.port2]);
         return heard();
       }
       const { id, result, error, known } = event.data;
@@ -45,15 +48,18 @@ export class Engine {
       if (error !== undefined) waiting.reject(new EngineError(error, Boolean(known)));
       else waiting.resolve(result);
     };
-    this.worker.onerror = (event) => {
+    worker.onerror = (event) => {
+      if (this.worker !== worker) return;
       const failure = new EngineError(`The engine stopped: ${event.message}`, false);
       // Before it listens, an error means it never will.
       failed(failure);
       for (const waiting of this.pending.values()) waiting.reject(failure);
       this.pending.clear();
       releaseInference();
-      this.listening = Promise.reject(failure);
-      this.listening.catch(() => {});
+      worker.terminate();
+      this.worker = null;
+      this.listening = null;
+      this.onStopped?.();
     };
   }
 

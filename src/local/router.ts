@@ -43,7 +43,9 @@ export function libraryRoutes(library: LocalLibrary): Route[] {
       library.prioritizePage(id, index);
       const page = await library.pageView(id, index, request.signal);
       if (!url.searchParams.has("analysis")) return page;
-      return { ...page, ...await library.pageAnalysis(id, index, page) };
+      // Saved analysis that cannot be read must not keep the page's diagrams from opening.
+      const analysis = await library.pageAnalysis(id, index, page).catch(() => ({ analysis: {} }));
+      return { ...page, ...analysis };
     }],
     [
       "PUT",

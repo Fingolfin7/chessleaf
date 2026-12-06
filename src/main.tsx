@@ -1161,7 +1161,7 @@ function App() {
               {busy && (
                 <div className="page-hint" role="status">
                   <span className="live-dot" />
-                  Reading the diagrams on this page…
+                  Reading the diagrams on this pageâ€¦
                 </div>
               )}
             </div>

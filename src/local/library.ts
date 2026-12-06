@@ -98,12 +98,15 @@ export function chooseSprites(own: Scored, others: Scored[]): Scored {
 export class LocalLibrary {
   private open = new Map<string, Promise<void>>();
   private locks = new Map<string, Promise<unknown>>();
-  private ahead?: { bookId: string; index: number; controller: AbortController };
+  private ahead?: { bookId: string; index: number; controller: AbortController; wanted: boolean };
 
   constructor(
     private readonly store: Store,
     private readonly engine: Engine,
-  ) {}
+  ) {
+    // A restarted engine has to open each book again.
+    engine.onStopped = () => this.open.clear();
+  }
 
   /** Asset paths in the stored page records. */
   assetPrefix(bookId: string) {
@@ -260,19 +263,23 @@ export class LocalLibrary {
 
   /** Keep an in-flight read when the reader turns to that page. Other turns take priority. */
   prioritizePage(bookId: string, index: number) {
-    if (this.ahead && (this.ahead.bookId !== bookId || this.ahead.index !== index)) this.cancelReadAhead();
+    if (!this.ahead) return;
+    if (this.ahead.bookId !== bookId || this.ahead.index !== index) this.cancelReadAhead();
+    else this.ahead.wanted = true;
   }
 
-  cancelReadAhead() {
-    this.ahead?.controller.abort();
+  /** Stop speculative work, for example when the app is hidden. A read the reader is waiting for is kept unless `all`. */
+  cancelReadAhead(all = true) {
+    if (!this.ahead || (!all && this.ahead.wanted)) return;
+    this.ahead.controller.abort();
     this.ahead = undefined;
   }
 
   /** Cache one neighbouring page without touching reading history. */
   async readAhead(bookId: string, index: number) {
-    this.prioritizePage(bookId, index);
+    if (this.ahead && (this.ahead.bookId !== bookId || this.ahead.index !== index)) this.cancelReadAhead();
     if (this.ahead) return;
-    const job = { bookId, index, controller: new AbortController() };
+    const job = { bookId, index, controller: new AbortController(), wanted: false };
     this.ahead = job;
     try {
       await this.processPage(bookId, index, job.controller.signal);
@@ -379,15 +386,25 @@ export class LocalLibrary {
       // A transient model failure should be retried on the next visit.
       if (!result.failed) {
         await writeJson(this.store, cachedPath, page);
-        // A newly read page has no previous cutouts to clean up.
-        if (await this.store.exists(`${dir}/page-${index}-v7.json`)) {
+        // Only a page read by an earlier version has old cutouts to clean up.
+        const older: string[] = [];
+        for (let version = 1; version < ART_VERSION; version++) {
+          const path = `${dir}/page-${index}-v${version}.json`;
+          if (await this.store.exists(path)) older.push(path);
+        }
+        if (older.length) {
           const corrections = await readJson<Record<string, Correction>>(this.store, `${dir}/corrections.json`, {});
           const used = new Set(Object.values(corrections).flatMap(({ art }) => art ? [art.backgroundUrl, ...Object.values(art.sprites)] : []));
-          const obsolete = new RegExp(`^p${index}-b\\d+-v([1-7])(g\\d+)?-`);
+          const obsolete = new RegExp(`^p${index}-b\\d+-v(\\d+)(g\\d+)?-`);
           for (const name of await this.store.list(assets)) {
-            if (obsolete.test(name) && !used.has(prefix + name) && !used.has(name)) await this.store.remove(`${assets}/${name}`);
+            const match = obsolete.exec(name);
+            if (match && Number(match[1]) < ART_VERSION && !used.has(prefix + name) && !used.has(name)) await this.store.remove(`${assets}/${name}`);
           }
-          await this.store.remove(`${dir}/page-${index}-v7.json`);
+          for (const path of older) await this.store.remove(path);
+          // Per-book glyph learning is retired.
+          for (const name of ["glyphs.json", "glyphs-model.json"]) {
+            if (await this.store.exists(`${dir}/${name}`)) await this.store.remove(`${dir}/${name}`);
+          }
         }
       }
       return page;
@@ -571,7 +588,7 @@ export class LocalLibrary {
     const analysis: Record<string, Record<string, unknown>> = {};
     for (const [key, trees] of Object.entries(stored)) {
       if (!(key in placements)) continue;
-      analysis[key] = Object.fromEntries(Object.entries(trees).filter(([, tree]) => tree.rootFen.split(" ")[0] === placements[key]));
+      analysis[key] = Object.fromEntries(Object.entries(trees).filter(([, tree]) => typeof tree?.rootFen === "string" && tree.rootFen.split(" ")[0] === placements[key]));
     }
     return { analysis };
   }
