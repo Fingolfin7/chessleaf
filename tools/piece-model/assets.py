@@ -50,6 +50,9 @@ FONTS = {
     "hastings.ttf": ("KQRBNP", "kqrbnp", None, None),
     "TravellerStandard.otf": ("KQRBNP", "kqrbnp", None, None),
     "std.ttf": ("KQRBNP", "kqrbnp", None, None),
+    "millendk.ttf": MARROQUIN,
+    "chsplain.ttf": ("kqrbnp", "ltsamo", None, None),
+    "alpha2.ttf": ("nmljki", "NMLJKI", None, None),
 }
 SIZE = 256
 

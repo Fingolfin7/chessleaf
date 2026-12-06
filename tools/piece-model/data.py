@@ -9,6 +9,7 @@ import json
 import math
 import os
 import random
+import time
 
 import cv2
 
@@ -181,16 +182,39 @@ class RealBoards(Dataset):
 class SynthCache(Dataset):
     """Boards pre-rendered by gen_cache.py, cropped with fresh jitter each time."""
 
+    # Boards from this number on were drawn with non-piece marks and reshaped
+    # sets; in training, half the draws come from them while there are any.
+    FRESH = 100000
+
     def __init__(self, folder, train=True):
         self.folder = folder
-        self.ids = sorted(int(f[:-5]) for f in os.listdir(folder) if f.endswith(".json"))
         self.train = train
+        self.scan()
+
+    def scan(self):
+        self.ids = sorted(int(f[:-5]) for f in os.listdir(self.folder) if f.endswith(".json"))
+        self.fresh = [n for n in self.ids if n >= self.FRESH]
+        self.scanned = time.time()
 
     def __len__(self):
         return len(self.ids)
 
     def __getitem__(self, i):
+        for attempt in range(5):
+            try:
+                return self._get(i if attempt == 0 else random.randrange(len(self.ids)))
+            except Exception:
+                if not self.train or attempt == 4:
+                    raise
+
+    def _get(self, i):
         n = self.ids[i]
+        if self.train:
+            # The cache may still be growing: look again now and then, and draw at random.
+            if time.time() - self.scanned > 600:
+                self.scan()
+            pool = self.fresh if self.fresh and random.random() < 0.5 else self.ids
+            n = random.choice(pool)
         meta = json.load(open(f"{self.folder}/{n}.json"))
         img = cv2.cvtColor(cv2.imread(f"{self.folder}/{n}.jpg", cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
         sil = cv2.imread(f"{self.folder}/{n}.mask.png", cv2.IMREAD_GRAYSCALE).astype(np.float32) / 255

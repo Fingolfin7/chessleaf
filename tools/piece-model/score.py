@@ -1,6 +1,7 @@
 """Score readings against the hand labels.
 
-    python tools/piece-model/score.py [PRED.jsonl ...] [--detail]
+    python tools/piece-model/score.py [PRED.jsonl ...] [--detail] [--all]
+Only held-out books are scored unless --all is given.
 The engine's own readings (raw tile model, and final with the book's glyphs)
 are always scored; each PRED file (from predict.py) is scored as well.
 Boards labelled "skip" (unreadable or misframed by the board finder) are
@@ -9,15 +10,21 @@ counted separately: they are failures of finding the board, not of reading it.
 import json
 import os
 import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+from data import held_out
 from collections import defaultdict
 
 ROOT = "tmp/piece-data"
 
 
-def load_truth():
+def load_truth(all_books=False):
+    """Hand labels of the held-out books (training books too with all_books)."""
     truth = {}
     for f in os.listdir(f"{ROOT}/labels"):
         book = f[:-5]
+        if not all_books and not held_out(book):
+            continue
         for k, v in json.load(open(f"{ROOT}/labels/{f}")).items():
             truth[(book, k)] = v
     return truth
@@ -75,7 +82,7 @@ def score(name, pred, truth, detail=False):
 if __name__ == "__main__":
     detail = "--detail" in sys.argv
     files = [a for a in sys.argv[1:] if not a.startswith("--")]
-    truth = load_truth()
+    truth = load_truth("--all" in sys.argv)
     print(f"{len(truth)} hand-labelled boards, {sum(v == 'skip' for v in truth.values())} skipped as misframed or unreadable\n")
     for name, pred in engine_readings().items():
         score(name, pred, truth, detail)

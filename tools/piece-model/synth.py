@@ -142,11 +142,76 @@ class Style:
         self.halo = rng.randint(1, max(2, int(size * 0.05)))
         self.greyscale_pieces = (not self.set.colourful) or rng.random() < 0.3
         self.light_texture = rng.random() < 0.15
+        # Reshape the set a little so that it is a new style: wider or narrower,
+        # slanted, heavier or lighter lines. The same for every piece on the board.
+        self.aspect = rng.uniform(0.8, 1.2) if rng.random() < 0.35 else 1.0
+        self.shear = rng.uniform(-0.12, 0.12) if rng.random() < 0.12 else 0.0
+        self.stroke = rng.choice([-3, -2, 2, 3, 4, 6]) if rng.random() < 0.3 else 0
+        self._pieces = {}
+        # Photographic squares: wood grain, marble, paper or fabric, with
+        # streaks that can look like a piece's outline.
+        self.texture = None
+        if rng.random() < 0.1:
+            self.dark_kind = "texture"
+            self.font_dark = False
+            self.texture = (self._texture(rng, size * 8, dark=False), self._texture(rng, size * 8, dark=True))
+
+    @staticmethod
+    def _texture(rng, S, dark):
+        nprng = np.random.default_rng(rng.randint(0, 1 << 30))
+        kind = rng.choice(["wood", "wood", "marble", "grain"])
+        if kind == "wood":
+            n = cv2.GaussianBlur(nprng.normal(0, 1, (S, S)).astype(np.float32), (0, 0), sigmaX=rng.uniform(0.5, 2), sigmaY=rng.uniform(8, 40))
+            yy, xx = np.mgrid[0:S, 0:S].astype(np.float32)
+            rings = np.sin((xx + n * rng.uniform(20, 60)) / rng.uniform(3, 12))
+            t = 0.6 * rings + 0.8 * n / (n.std() + 1e-6)
+            if rng.random() < 0.5:
+                t = t.T
+        elif kind == "marble":
+            n = cv2.GaussianBlur(nprng.normal(0, 1, (S, S)).astype(np.float32), (0, 0), rng.uniform(6, 20))
+            t = np.abs(np.sin(n / (n.std() + 1e-6) * rng.uniform(3, 8)))
+            t = (t - t.mean()) * 2
+        else:
+            t = cv2.GaussianBlur(nprng.normal(0, 1, (S, S)).astype(np.float32), (0, 0), rng.uniform(0.8, 3))
+            t = t / (t.std() + 1e-6)
+        if dark:
+            base = np.array([rng.uniform(120, 210), rng.uniform(70, 150), rng.uniform(30, 110)], np.float32)
+            amp = rng.uniform(10, 35)
+        else:
+            base = np.array([rng.uniform(215, 250), rng.uniform(190, 235), rng.uniform(140, 210)], np.float32)
+            amp = rng.uniform(5, 20)
+        if rng.random() < 0.3:  # grey or blue-grey photographs
+            base = np.full(3, base.mean(), np.float32) + np.array([rng.uniform(-15, 15) for _ in range(3)], np.float32)
+        return np.clip(base + amp * t[..., None], 0, 255).astype(np.float32)
+
+    def piece(self, label):
+        """The set's RGBA piece, reshaped for this board."""
+        if label in self._pieces:
+            return self._pieces[label]
+        p = self.set.pieces[label]
+        if self.aspect != 1.0 or self.shear:
+            h, w = p.shape[:2]
+            extra = int(abs(self.shear) * h)
+            m = np.float32([[self.aspect, self.shear, extra if self.shear < 0 else 0], [0, 1, 0]])
+            p = cv2.warpAffine(p, m, (int(round(w * self.aspect)) + extra, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=(255, 255, 255, 0))
+        if self.stroke:
+            k = np.ones((abs(self.stroke) * 2 + 1,) * 2, np.uint8)
+            rgb, alpha = p[..., :3], p[..., 3]
+            if self.stroke > 0:  # heavier ink: the dark lines grow, and so does the outline
+                rgb = cv2.erode(np.where(alpha[..., None] > 0, rgb, 255).astype(np.uint8), k)
+                alpha = cv2.dilate(alpha, k)
+            else:
+                rgb = cv2.dilate(rgb, k)
+            p = np.dstack([rgb, alpha])
+        self._pieces[label] = p
+        return p
 
     def square(self, rng, r, c):
         """RGB float square, 0..255."""
         s = self.size
         dark = (r + c) % 2 == 1
+        if self.texture is not None:
+            return self.texture[int(dark)][r * s:(r + 1) * s, c * s:(c + 1) * s].copy()
         base = np.ones((s, s, 3), np.float32) * self.light
         if self.light_texture:
             base -= np.abs(cv2.GaussianBlur(np.random.default_rng(rng.randint(0, 1 << 30)).normal(0, 12, (s, s)).astype(np.float32), (0, 0), 3))[..., None]
@@ -231,7 +296,7 @@ def draw_grid(rng, sets, labels, size):
             if label == "1":
                 out[y:y + size, x:x + size] = bg
                 continue
-            rgb, alpha = fit_piece(st.set.pieces[label], size, st.scale, st.valign, rng, st.jitter)
+            rgb, alpha = fit_piece(st.piece(label), size, st.scale, st.valign, rng, st.jitter)
             if st.greyscale_pieces:
                 rgb = np.repeat(rgb.mean(axis=2, keepdims=True), 3, axis=2)
             a = alpha[..., None]
@@ -247,7 +312,99 @@ def draw_grid(rng, sets, labels, size):
                 composed = rgb * a + bg * (1 - a)
             out[y:y + size, x:x + size] = composed
             sil[y:y + size, x:x + size] = alpha
+    if rng.random() < MARKS:
+        marks(rng, out, sil, labels, size)
     return out, sil, st
+
+
+# ---------- things printed on the board that are not pieces ----------
+
+MARKS = 0.4  # share of boards with marks
+FONTS = [cv2.FONT_HERSHEY_SIMPLEX, cv2.FONT_HERSHEY_DUPLEX, cv2.FONT_HERSHEY_COMPLEX, cv2.FONT_HERSHEY_TRIPLEX,
+         cv2.FONT_HERSHEY_PLAIN, cv2.FONT_HERSHEY_SCRIPT_SIMPLEX, cv2.FONT_HERSHEY_COMPLEX | cv2.FONT_ITALIC]
+# No capital piece letters: some books print pieces as letters.
+GLYPHS = list("123456789") * 3 + list("abcdefghxX+?!=#*o")
+
+
+def _ink(rng):
+    if rng.random() < 0.35:
+        return np.array([rng.uniform(0, 255) for _ in range(3)], np.float32)
+    return np.full(3, rng.uniform(0, 100), np.float32)
+
+
+def _paint(out, layer, colour, alpha=1.0, where=None):
+    a = layer.astype(np.float32)[..., None] / 255 * alpha
+    if where is not None:
+        a = a * where[..., None]
+    out[:] = out * (1 - a) + colour * a
+
+
+def marks(rng, out, sil, labels, size):
+    """Numbers and letters, move dots and crosses, arrows, highlighted squares,
+    coordinates inside the edge squares, smudges: none of them a piece."""
+    S = size * 8
+    empties = [i for i in range(64) if labels[i] == "1"]
+    kinds = rng.sample(["text", "text", "dots", "arrows", "highlight", "coords", "smudge"], rng.randint(1, 3))
+    for kind in set(kinds):
+        layer = np.zeros((S, S), np.uint8)
+        if kind == "text" and empties:
+            font = rng.choice(FONTS)
+            scale = size / 32 * rng.uniform(0.45, 1.3)
+            th = max(1, int(round(size / 40 * rng.uniform(0.8, 3.5))))
+            for i in rng.sample(empties, rng.randint(1, min(16, len(empties)))):
+                r, c = divmod(i, 8)
+                text = rng.choice(GLYPHS) if rng.random() < 0.85 else str(rng.randint(10, 99))
+                (tw, tht), _ = cv2.getTextSize(text, font, scale, th)
+                x = c * size + (size - tw) // 2 + rng.randint(-size // 8, size // 8)
+                y = r * size + (size + tht) // 2 + rng.randint(-size // 8, size // 8)
+                cv2.putText(layer, text, (x, y), font, scale, 255, th, cv2.LINE_AA)
+            _paint(out, layer, _ink(rng))
+        elif kind == "dots" and empties:
+            shape = rng.choice(["dot", "ring", "cross", "square"])
+            rad = int(size * rng.uniform(0.08, 0.3))
+            th = max(1, int(size * rng.uniform(0.03, 0.1)))
+            for i in rng.sample(empties, rng.randint(1, min(10, len(empties)))):
+                r, c = divmod(i, 8)
+                cx, cy = c * size + size // 2, r * size + size // 2
+                if shape == "dot":
+                    cv2.circle(layer, (cx, cy), rad, 255, -1, cv2.LINE_AA)
+                elif shape == "ring":
+                    cv2.circle(layer, (cx, cy), rad, 255, th, cv2.LINE_AA)
+                elif shape == "cross":
+                    cv2.line(layer, (cx - rad, cy - rad), (cx + rad, cy + rad), 255, th, cv2.LINE_AA)
+                    cv2.line(layer, (cx - rad, cy + rad), (cx + rad, cy - rad), 255, th, cv2.LINE_AA)
+                else:
+                    q = min(rad, int(size * 0.15))
+                    cv2.rectangle(layer, (cx - q, cy - q), (cx + q, cy + q), 255, -1)
+            _paint(out, layer, _ink(rng), rng.uniform(0.5, 1.0))
+        elif kind == "arrows":
+            th = max(2, int(size * rng.uniform(0.06, 0.2)))
+            for _ in range(rng.randint(1, 4)):
+                a, b = rng.sample(range(64), 2)
+                p = lambda i: ((i % 8) * size + size // 2, (i // 8) * size + size // 2)
+                cv2.arrowedLine(layer, p(a), p(b), 255, th, cv2.LINE_AA, tipLength=min(0.5, size * 0.4 / max(1, np.hypot(*np.subtract(p(a), p(b))))))
+            _paint(out, layer, _ink(rng), rng.uniform(0.45, 0.85))
+        elif kind == "highlight":
+            for i in rng.sample(range(64), rng.randint(1, 5)):
+                r, c = divmod(i, 8)
+                layer[r * size:(r + 1) * size, c * size:(c + 1) * size] = 255
+            # Under the pieces, as screen diagrams highlight a move.
+            _paint(out, layer, _ink(rng), rng.uniform(0.25, 0.6), where=1 - np.clip(sil, 0, 1))
+        elif kind == "coords":
+            font = rng.choice(FONTS[:4])
+            scale = size / 32 * rng.uniform(0.3, 0.55)
+            for i in range(8):
+                cv2.putText(layer, "abcdefgh"[i], (i * size + size - int(size * 0.28), S - int(size * 0.06)), font, scale, 255, 1, cv2.LINE_AA)
+                cv2.putText(layer, str(8 - i), (int(size * 0.05), i * size + int(size * 0.3)), font, scale, 255, 1, cv2.LINE_AA)
+            _paint(out, layer, _ink(rng))
+        elif kind == "smudge" and empties:
+            nprng = np.random.default_rng(rng.randint(0, 1 << 30))
+            for i in rng.sample(empties, rng.randint(1, min(12, len(empties)))):
+                r, c = divmod(i, 8)
+                blob = cv2.GaussianBlur(nprng.normal(0, 1, (size, size)).astype(np.float32), (0, 0), rng.uniform(1.5, 6))
+                blob = np.clip(blob / (blob.std() + 1e-6), 0, None) * rng.uniform(8, 35)
+                out[r * size:(r + 1) * size, c * size:(c + 1) * size] -= blob[..., None]
+            np.clip(out, 0, 255, out=out)
 
 
 # ---------- printing ----------

@@ -34,7 +34,10 @@ def one(args):
     img, labels, sil, rect, st = synth.make_board(rng, SETS, POS)
     cv2.imwrite(f"{out}/{n}.jpg", cv2.cvtColor(img, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 94])
     cv2.imwrite(f"{out}/{n}.mask.png", np.clip(sil * 255, 0, 255).astype(np.uint8))
-    json.dump({"labels": "".join(labels), "rect": [int(v) for v in rect], "set": st.set.name, "dark": st.dark_kind, "on_dark": st.on_dark}, open(f"{out}/{n}.json", "w"))
+    # Written last and renamed into place, so a board's .json means it is complete.
+    with open(f"{out}/{n}.json.tmp", "w") as fh:
+        json.dump({"labels": "".join(labels), "rect": [int(v) for v in rect], "set": st.set.name, "dark": st.dark_kind, "on_dark": st.on_dark}, fh)
+    os.replace(f"{out}/{n}.json.tmp", f"{out}/{n}.json")
 
 
 if __name__ == "__main__":
