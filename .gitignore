@@ -18,5 +18,7 @@ dist-app/
 src-tauri/target/
 src-tauri/gen/schemas/
 
-# The board model (tools/piece-model/export.py), too large for git.
-models/
+# Full-precision board model exports (tools/piece-model/export.py) are too
+# large for git; the compact INT8 model the apps bundle is committed.
+models/*
+!models/piecenet-compact.onnx
