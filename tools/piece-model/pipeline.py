@@ -33,39 +33,82 @@ def crop(img, rect):
 
 
 @torch.no_grad()
-def run(model, img, rect, rounds, use_grid, tta=0.0):
+def look(model, img, rect):
+    x = torch.from_numpy(crop(img, rect)).permute(2, 0, 1)[None].cuda().float() / 255
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        logits, _, box = model(x, with_mask=False, with_grid=True)
+    return logits.float().softmax(-1)[0], box.float()[0].tolist()
+
+
+def moved_to(rect, box):
+    """The frame the grid head points to, and how far that is (in squares)."""
+    x0, y0, x1, y1 = box
+    x, y, w, h = rect
+    new = [x + x0 * w, y + y0 * h, (x1 - x0) * w, (y1 - y0) * h]
+    shift = max(abs(new[0] - x), abs(new[1] - y), abs(new[0] + new[2] - x - w), abs(new[1] + new[3] - y - h)) / (w / 8)
+    return new, shift
+
+
+def settle(model, img, rect, rounds):
+    """Follow the grid head until it is content. Returns probs, frame, distance moved, last residual."""
     moved = 0.0
-    for k in range(rounds + 1):
-        x = torch.from_numpy(crop(img, rect)).permute(2, 0, 1)[None].cuda().float() / 255
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            logits, _, box = model(x, with_mask=False, with_grid=True)
-        probs = logits.float().softmax(-1)[0]
-        if not use_grid or k == rounds:
-            break
-        x0, y0, x1, y1 = box.float()[0].tolist()
+    probs, box = look(model, img, rect)
+    new, shift = moved_to(rect, box)
+    for k in range(rounds):
         w, h = rect[2], rect[3]
-        new = [rect[0] + x0 * w, rect[1] + y0 * h, (x1 - x0) * w, (y1 - y0) * h]
         # Keep it square-ish and sane.
         if not (0.6 < new[2] / w < 1.6 and 0.6 < new[3] / h < 1.6):
             break
-        shift = max(abs(new[0] - rect[0]), abs(new[1] - rect[1]), abs(new[0] + new[2] - rect[0] - w), abs(new[1] + new[3] - rect[1] - h)) / (w / 8)
         # The squares are read well within a quarter square of the grid, so
         # only a clear misframe is corrected, then refined.
         if shift < (0.12 if moved == 0 else 0.04):
             break
         moved += shift
         rect = new
+        probs, box = look(model, img, rect)
+        new, shift = moved_to(rect, box)
+    return probs, rect, moved, shift
+
+
+def run(model, img, rect, rounds, use_grid, tta=0.0, lattice=False):
+    if not use_grid:
+        probs, _ = look(model, img, rect)
+        return probs.cpu().numpy(), rect, 0.0
+    probs, final, moved, resid = settle(model, img, rect, rounds)
+    aspect = (final[2] / final[3]) / (rect[2] / rect[3])
+    if lattice and (resid >= 0.12 or moved >= 0.75 or abs(aspect - 1) > 0.04):
+        # The head did not settle cleanly. A frame off by whole squares looks
+        # much like the true one, so try whole-square shifts of the found
+        # frame and keep the one the head is surest of.
+        x, y, w, h = rect
+        trial = {}
+        for axis in (0, 1):
+            for k in (-2, -1, 1, 2):
+                d = (k, 0) if axis == 0 else (0, k)
+                c = [x + d[0] * w / 8, y + d[1] * h / 8, w, h]
+                _, r = moved_to(c, look(model, img, c)[1])
+                trial[d] = r
+        dx = min((-2, -1, 1, 2), key=lambda k: trial[(k, 0)])
+        dy = min((-2, -1, 1, 2), key=lambda k: trial[(0, k)])
+        options = [(trial[(dx, 0)], (dx, 0)), (trial[(0, dy)], (0, dy))]
+        if trial[(dx, 0)] < 0.25 and trial[(0, dy)] < 0.25:
+            c = [x + dx * w / 8, y + dy * h / 8, w, h]
+            options.append((moved_to(c, look(model, img, c)[1])[1], (dx, dy)))
+        r, d = min(options)
+        if r < 0.25:
+            c = [x + d[0] * w / 8, y + d[1] * h / 8, w, h]
+            p2, f2, m2, r2 = settle(model, img, c, rounds)
+            sure, sure2 = float(probs.max(-1).values.mean()), float(p2.max(-1).values.mean())
+            if r2 < resid - 0.02 or (r2 <= resid + 0.05 and sure2 > sure + 0.01):
+                probs, final, moved = p2, f2, abs(d[0]) + abs(d[1]) + m2
     if tta:
         # Average a few looks at frames nudged by a fraction of a square.
-        x, y, w, h = rect
+        x, y, w, h = final
         d = w / 8 * tta
-        for dx, dy, dw in ((d, 0, 0), (-d, 0, 0), (0, d, 0), (0, -d, 0))[:4]:
-            xx = torch.from_numpy(crop(img, [x + dx, y + dy, w + dw, h + dw])).permute(2, 0, 1)[None].cuda().float() / 255
-            with torch.autocast("cuda", dtype=torch.bfloat16):
-                logits, _, _ = model(xx, with_mask=False, with_grid=True)
-            probs = probs + logits.float().softmax(-1)[0]
+        for dx, dy in ((d, 0), (-d, 0), (0, d), (0, -d)):
+            probs = probs + look(model, img, [x + dx, y + dy, w, h])[0]
         probs = probs / 5
-    return probs.cpu().numpy(), rect, moved
+    return probs.cpu().numpy(), final, moved
 
 
 def main():
@@ -74,6 +117,7 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--no-grid", action="store_true")
+    ap.add_argument("--lattice", action="store_true", help="when the grid head does not settle, try whole-square shifts")
     ap.add_argument("--tta", type=float, default=0.0, help="also average looks nudged by this many squares")
     a = ap.parse_args()
     model = load(a.ckpt)
@@ -85,7 +129,7 @@ def main():
             img = cv2.cvtColor(cv2.imread(f"{WIDE}/{r['book']}/{r['id']}.png"), cv2.COLOR_BGR2RGB)
             H, W = img.shape[:2]
             fx, fy, fw, fh = r["inner"]
-            probs, rect, moved = run(model, img, [fx * W, fy * H, fw * W, fh * H], a.rounds, not a.no_grid, a.tta)
+            probs, rect, moved = run(model, img, [fx * W, fy * H, fw * W, fh * H], a.rounds, not a.no_grid, a.tta, a.lattice)
             idx = probs.argmax(-1)
             out.write(json.dumps({"book": r["book"], "id": r["id"], "labels": "".join(data.LABELS[k] for k in idx),
                                   "conf": [round(float(v), 4) for v in probs.max(-1)],

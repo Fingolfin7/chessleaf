@@ -51,30 +51,86 @@ export async function loadBoardModel(source: string | Uint8Array, wasm?: string)
 /** The reading, the corrected frame, how far it moved (in squares) and the silhouettes in that frame. */
 export type ModelRead = Reading & { rect: Rect; moved: number; mask: Uint8Array | null };
 
-/**
- * Read the board framed by ``rect`` (page-render pixels), moving the frame
- * to where the model sees the grid, a few times if need be.
- */
-export async function readBoard(draw: (rect: Rect, side: number) => Image8, rect: Rect, model: BoardModel, rounds = 3): Promise<ModelRead> {
+type Draw = (rect: Rect, side: number) => Image8;
+
+/** The frame the grid head points to from ``frame``, and how far that is in squares. */
+function pointed(frame: Rect, look: Look): { next: Rect; shift: number } {
+  const [x0, y0, x1, y1] = look.box;
+  const [x, y, w, h] = frame;
+  const next: Rect = [x + x0 * w, y + y0 * h, (x1 - x0) * w, (y1 - y0) * h];
+  const shift = Math.max(Math.abs(next[0] - x), Math.abs(next[1] - y), Math.abs(next[0] + next[2] - x - w), Math.abs(next[1] + next[3] - y - h)) / (w / 8);
+  return { next, shift };
+}
+
+/** Follow the grid head from ``rect`` until it is content; ``residual`` is how far it still points. */
+async function settle(draw: Draw, rect: Rect, model: BoardModel, rounds: number) {
   let frame: Rect = [...rect];
   let moved = 0;
   let look = await model(draw(frame, BOARD_SIDE));
+  let { next, shift } = pointed(frame, look);
   for (let round = 0; round < rounds; round++) {
-    const [x0, y0, x1, y1] = look.box;
-    const [x, y, w, h] = frame;
-    const next: Rect = [x + x0 * w, y + y0 * h, (x1 - x0) * w, (y1 - y0) * h];
+    const [, , w, h] = frame;
     // A frame that grows or shrinks a lot is not a correction but a different object.
     if (!(next[2] / w > 0.6 && next[2] / w < 1.6 && next[3] / h > 0.6 && next[3] / h < 1.6)) break;
-    const square = w / 8;
-    const shift = Math.max(Math.abs(next[0] - x), Math.abs(next[1] - y), Math.abs(next[0] + next[2] - x - w), Math.abs(next[1] + next[3] - y - h)) / square;
     // The squares are read well within a quarter square of the grid, so only
     // a clear misframe is corrected, then refined.
     if (shift < (moved === 0 ? 0.12 : 0.04)) break;
     moved += shift;
     frame = next;
     look = await model(draw(frame, BOARD_SIDE));
+    ({ next, shift } = pointed(frame, look));
   }
-  return { ...toReading(look.probs), rect: frame.map((v) => Math.round(v)) as Rect, moved, mask: look.mask };
+  return { look, frame, moved, residual: shift };
+}
+
+/**
+ * Read the board framed by ``rect`` (page-render pixels), moving the frame
+ * to where the model sees the grid, a few times if need be.
+ */
+export async function readBoard(draw: Draw, rect: Rect, model: BoardModel, rounds = 3): Promise<ModelRead> {
+  let best = await settle(draw, rect, model, rounds);
+  const aspect = best.frame[2] / best.frame[3] / (rect[2] / rect[3]);
+  if (best.residual >= 0.12 || best.moved >= 0.75 || Math.abs(aspect - 1) > 0.04) {
+    // The head did not settle cleanly. A frame off by whole squares looks
+    // much like the true one, so try whole-square shifts of the found frame
+    // and keep the one the head is surest of.
+    const [x, y, w, h] = rect;
+    const shifted = (dx: number, dy: number): Rect => [x + (dx * w) / 8, y + (dy * h) / 8, w, h];
+    const residualAt = async (dx: number, dy: number) => pointed(shifted(dx, dy), await model(draw(shifted(dx, dy), BOARD_SIDE))).shift;
+    const steps = [-2, -1, 1, 2];
+    const across: number[] = [];
+    const down: number[] = [];
+    for (const k of steps) across.push(await residualAt(k, 0));
+    for (const k of steps) down.push(await residualAt(0, k));
+    const ax = across.indexOf(Math.min(...across));
+    const dy = down.indexOf(Math.min(...down));
+    const options: [number, number, number][] = [
+      [across[ax], steps[ax], 0],
+      [down[dy], 0, steps[dy]],
+    ];
+    if (across[ax] < 0.25 && down[dy] < 0.25) options.push([await residualAt(steps[ax], steps[dy]), steps[ax], steps[dy]]);
+    const [residual, mx, my] = options.reduce((a, b) => (b[0] < a[0] ? b : a));
+    if (residual < 0.25) {
+      const tried = await settle(draw, shifted(mx, my), model, rounds);
+      const sure = sureness(best.look.probs);
+      const sureTried = sureness(tried.look.probs);
+      if (tried.residual < best.residual - 0.02 || (tried.residual <= best.residual + 0.05 && sureTried > sure + 0.01)) {
+        best = { ...tried, moved: tried.moved + Math.abs(mx) + Math.abs(my) };
+      }
+    }
+  }
+  return { ...toReading(best.look.probs), rect: best.frame.map((v) => Math.round(v)) as Rect, moved: best.moved, mask: best.look.mask };
+}
+
+/** The mean over the squares of the likeliest class's probability. */
+function sureness(probs: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < 64; i++) {
+    let top = 0;
+    for (let k = 0; k < 13; k++) top = Math.max(top, probs[i * 13 + k]);
+    sum += top;
+  }
+  return sum / 64;
 }
 
 /** Labels in image order; confidences and piece certainty a1..h8, as the tile reader gives them. */
