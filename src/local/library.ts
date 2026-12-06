@@ -417,7 +417,11 @@ export class LocalLibrary {
               originalUrl: prefix + name,
               backgroundUrl: prefix + name,
               sprites: {},
-              warnings: ["This diagram could not be read. Set the pieces with Correct position to play it."],
+              warnings: [
+                board.kingless
+                  ? "This diagram has no kings, so it cannot be played as printed. Add the kings with Correct position to play it."
+                  : "This diagram could not be read. Set the pieces with Correct position to play it.",
+              ],
             });
             continue;
           }

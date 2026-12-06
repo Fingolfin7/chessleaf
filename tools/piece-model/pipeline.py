@@ -33,7 +33,7 @@ def crop(img, rect):
 
 
 @torch.no_grad()
-def run(model, img, rect, rounds, use_grid):
+def run(model, img, rect, rounds, use_grid, tta=0.0):
     moved = 0.0
     for k in range(rounds + 1):
         x = torch.from_numpy(crop(img, rect)).permute(2, 0, 1)[None].cuda().float() / 255
@@ -55,6 +55,16 @@ def run(model, img, rect, rounds, use_grid):
             break
         moved += shift
         rect = new
+    if tta:
+        # Average a few looks at frames nudged by a fraction of a square.
+        x, y, w, h = rect
+        d = w / 8 * tta
+        for dx, dy, dw in ((d, 0, 0), (-d, 0, 0), (0, d, 0), (0, -d, 0))[:4]:
+            xx = torch.from_numpy(crop(img, [x + dx, y + dy, w + dw, h + dw])).permute(2, 0, 1)[None].cuda().float() / 255
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                logits, _, _ = model(xx, with_mask=False, with_grid=True)
+            probs = probs + logits.float().softmax(-1)[0]
+        probs = probs / 5
     return probs.cpu().numpy(), rect, moved
 
 
@@ -64,6 +74,7 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--no-grid", action="store_true")
+    ap.add_argument("--tta", type=float, default=0.0, help="also average looks nudged by this many squares")
     a = ap.parse_args()
     model = load(a.ckpt)
     with open(a.out, "w") as out:
@@ -74,7 +85,7 @@ def main():
             img = cv2.cvtColor(cv2.imread(f"{WIDE}/{r['book']}/{r['id']}.png"), cv2.COLOR_BGR2RGB)
             H, W = img.shape[:2]
             fx, fy, fw, fh = r["inner"]
-            probs, rect, moved = run(model, img, [fx * W, fy * H, fw * W, fh * H], a.rounds, not a.no_grid)
+            probs, rect, moved = run(model, img, [fx * W, fy * H, fw * W, fh * H], a.rounds, not a.no_grid, a.tta)
             idx = probs.argmax(-1)
             out.write(json.dumps({"book": r["book"], "id": r["id"], "labels": "".join(data.LABELS[k] for k in idx),
                                   "conf": [round(float(v), 4) for v in probs.max(-1)],

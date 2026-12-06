@@ -70,6 +70,7 @@ function summary(board: Board): BoardResult {
     needsReview: board.needsReview,
     uncertain: board.uncertain,
     ...(board.unread ? { unread: true } : {}),
+    ...(board.kingless ? { kingless: true } : {}),
   };
 }
 

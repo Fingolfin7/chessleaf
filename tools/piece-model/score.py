@@ -70,8 +70,9 @@ def score(name, pred, truth, detail=False):
     boards = sum(v[0] for v in per_book.values())
     bad = sum(v[1] for v in per_book.values())
     sq = sum(v[2] for v in per_book.values())
+    missing = sum(v[3] for v in per_book.values())
     print(f"{name}: {boards - bad}/{boards} boards exactly right ({100 * (boards - bad) / boards:.1f}%), "
-          f"{sq} wrong squares of {boards * 64} ({100 * sq / boards / 64:.2f}%)")
+          f"{sq} wrong squares of {boards * 64} ({100 * sq / boards / 64:.2f}%)" + (f", {missing} not found or not read" if missing else ""))
     if detail:
         for book, (n, wb, ws, miss) in sorted(per_book.items()):
             print(f"    {book[:50]:50s} {n - wb:3d}/{n:<3d} right, {ws:3d} squares wrong")
@@ -91,5 +92,8 @@ if __name__ == "__main__":
         pred = {}
         for l in open(f):
             r = json.loads(l)
-            pred[(r["book"], r["id"])] = r["labels"]
+            # End-to-end runs mark boards that were not found or not read; a
+            # board unread only for want of kings was still read.
+            if r.get("labels") and (not r.get("unread") or r.get("kingless")):
+                pred[(r["book"], r["id"])] = r["labels"]
         score(os.path.basename(f), pred, truth, detail)

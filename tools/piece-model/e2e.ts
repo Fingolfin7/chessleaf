@@ -4,7 +4,7 @@
  * included), then compare with the hand labels.
  *
  *   npx tsx tools/piece-model/e2e.ts BOOKS_DIR MODEL.onnx OUT.jsonl [--all]
- * Held-out books only unless --all. Each line: {book, id, found, unread,
+ * Held-out books only unless --all. Each line: {book, id, found, unread, kingless,
  * labels, rect, ms}. A labelled board counts as found when a board read on
  * its page overlaps its frame.
  */
@@ -63,7 +63,7 @@ for (const f of readdirSync(`${ROOT}/labels`).sort()) {
       const hit = [...boards, ...unread].sort((a, b) => overlap(b.rect, truthRect) - overlap(a.rect, truthRect))[0];
       const found = !!hit && overlap(hit.rect, truthRect) > 0.3;
       lines.push(
-        JSON.stringify({ book, id, found, unread: found ? !!hit.unread : null, labels: found ? hit.labels.join("") : null, rect: found ? hit.rect : null, ms }),
+        JSON.stringify({ book, id, found, unread: found ? !!hit.unread : null, kingless: found ? !!hit.kingless : null, labels: found ? hit.labels.join("") : null, rect: found ? hit.rect : null, ms }),
       );
     }
     page.close();

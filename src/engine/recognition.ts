@@ -530,6 +530,8 @@ export type Board = {
   needsReview: boolean;
   uncertain: string[];
   unread?: true;
+  /** Read confidently, but printed without both kings (a pawn structure, a piece exercise), so it cannot be played as it stands. */
+  kingless?: true;
   /** The reading before any per-book glyphs, and the squares they were learned from (old engine only). */
   read: Labels;
   tiles: TileGrid | null;
@@ -560,6 +562,7 @@ export function finishBoards(reading: PageReading, glyphs?: GlyphModel | null): 
           turnSource: "unknown",
           needsReview: true,
           unread: true,
+          ...(average >= 0.75 ? { kingless: true as const } : {}),
           uncertain: uncertainSquares(confidences),
         });
       }

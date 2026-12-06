@@ -13,6 +13,8 @@ export type BoardResult = {
   needsReview: boolean;
   uncertain: string[];
   unread?: boolean;
+  /** Unread only because the diagram has no kings; its pieces were read. */
+  kingless?: boolean;
 };
 
 /** Cutouts at least this whole are trusted as they are; their scores run from here to 1. */
