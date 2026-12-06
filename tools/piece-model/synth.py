@@ -360,7 +360,7 @@ def marks(rng, out, sil, labels, size):
                 cv2.putText(layer, text, (x, y), font, scale, 255, th, cv2.LINE_AA)
             _paint(out, layer, _ink(rng))
         elif kind == "dots" and empties:
-            shape = rng.choice(["dot", "ring", "cross", "square"])
+            shape = rng.choice(["dot", "ring", "cross", "square", "star", "star", "triangle"])
             rad = int(size * rng.uniform(0.08, 0.3))
             th = max(1, int(size * rng.uniform(0.03, 0.1)))
             for i in rng.sample(empties, rng.randint(1, min(10, len(empties)))):
@@ -373,6 +373,20 @@ def marks(rng, out, sil, labels, size):
                 elif shape == "cross":
                     cv2.line(layer, (cx - rad, cy - rad), (cx + rad, cy + rad), 255, th, cv2.LINE_AA)
                     cv2.line(layer, (cx - rad, cy + rad), (cx + rad, cy - rad), 255, th, cv2.LINE_AA)
+                elif shape in ("star", "triangle"):
+                    # Stars and triangles mark key squares in many books.
+                    points = rng.choice([5, 6, 8]) if shape == "star" else 3
+                    big = max(rad, int(size * rng.uniform(0.2, 0.42)))
+                    inner = big * rng.uniform(0.38, 0.55) if shape == "star" else big
+                    turn = rng.uniform(0, 2 * np.pi)
+                    steps = 2 * points if shape == "star" else points
+                    poly = np.array([[cx + (big if k % 2 == 0 or shape == "triangle" else inner) * np.cos(turn + np.pi * 2 * k / steps),
+                                      cy + (big if k % 2 == 0 or shape == "triangle" else inner) * np.sin(turn + np.pi * 2 * k / steps)]
+                                     for k in range(steps)], np.int32)
+                    if rng.random() < 0.75:
+                        cv2.fillPoly(layer, [poly], 255, cv2.LINE_AA)
+                    else:
+                        cv2.polylines(layer, [poly], True, 255, th, cv2.LINE_AA)
                 else:
                     q = min(rad, int(size * 0.15))
                     cv2.rectangle(layer, (cx - q, cy - q), (cx + q, cy + q), 255, -1)

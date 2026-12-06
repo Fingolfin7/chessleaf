@@ -98,6 +98,7 @@ def main():
     ap.add_argument("--backbone", default="resnet34d")
     ap.add_argument("--no-pseudo", action="store_true")
     ap.add_argument("--cache", action="store_true", help="draw synthetic boards from the pre-rendered cache")
+    ap.add_argument("--fresh", type=int, default=None, help="half the cached boards come from this number on")
     ap.add_argument("--grid", action="store_true", help="also train the grid-correction head")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -109,6 +110,8 @@ def main():
     real = data.load_real(f"{ROOT}/real", labels_dir, books=set(books), pseudo=not args.no_pseudo)
     positions = [it[2] for it in real]
     print(f"real training boards: {len(real)} ({sum(it[3] > 1 for it in real)} hand-labelled) from {len(books)} books", flush=True)
+    if args.fresh is not None:
+        data.SynthCache.FRESH = args.fresh
     synth_ds = data.SynthCache(f"{ROOT}/synth") if args.cache else data.SynthBoards(f"{ROOT}/pack", 10**7, positions=positions)
     real_ds = data.RealBoards(real)
     synth_ds.grid = real_ds.grid = args.grid

@@ -483,13 +483,18 @@ function candidatesOf(page: Image8, stretches: number[] = []): { gray: Image8; c
 /** Find and read every diagram on a page. */
 export async function readPage(page: Image8, options: DetectOptions): Promise<PageReading> {
   const { candidates } = candidatesOf(page, options.stretches);
-  const boards: RawBoard[] = [];
+  const read: RawBoard[] = [];
   for (const { rect: box, correlation } of candidates) {
-    const read = await readBoard(options.draw, box, options.model);
-    // Two found frames can settle on the same board.
-    if (boards.some((other) => overlap(other.rect, read.rect) > 0.5)) continue;
-    boards.push({ rect: read.rect, labels: read.labels, confidences: read.confidences, kinds: read.kinds, correlation, tiles: null, mask: read.mask });
+    const look = await readBoard(options.draw, box, options.model);
+    read.push({ rect: look.rect, labels: look.labels, confidences: look.confidences, kinds: look.kinds, correlation, tiles: null, mask: look.mask });
   }
+  // Printed diagrams never overlap, so of two frames that do (the same board
+  // found twice, or a frame straddling two boards) only the surer reading stays.
+  const boards: RawBoard[] = [];
+  for (const board of read.map((b, k) => [b, mean32(b.confidences), k] as const).sort((a, b) => b[1] - a[1] || a[2] - b[2])) {
+    if (!boards.some((other) => overlap(other.rect, board[0].rect) > 0.1)) boards.push(board[0]);
+  }
+  boards.sort((a, b) => read.indexOf(a) - read.indexOf(b));
   return { candidateCount: candidates.length, boards };
 }
 
