@@ -23,6 +23,7 @@ import {
   type Image8,
   type Integral,
 } from "./cv";
+import { readBoard, type BoardModel } from "./boardModel";
 import { applyGlyphs, boardTiles, type GlyphModel, type TileGrid } from "./glyphs";
 import { argmax, mean, mean32, median, pyRound } from "./np";
 import { WHOLE_CUTOUT } from "./protocol";
@@ -452,10 +453,47 @@ export function stretchedBoards(gray: Image8, factor: number, found: Candidate[]
 }
 
 /** What a page holds before the book's own glyphs are applied. */
-export type RawBoard = Reading & { rect: Rect; correlation: number; tiles: TileGrid };
+/** What a page holds before any per-book correction. */
+export type RawBoard = Reading & {
+  rect: Rect;
+  correlation: number;
+  /** The squares in grayscale, for the old engine's per-book glyphs (tile reader only). */
+  tiles: TileGrid | null;
+  /** Piece silhouettes in the board's frame, 512 x 512 (board model only). */
+  mask: Uint8Array | null;
+};
 export type PageReading = { candidateCount: number; boards: RawBoard[] };
 
 export type DetectOptions = {
+  /** The board model: corrects each found frame, reads the squares and draws the pieces' silhouettes. */
+  model: BoardModel;
+  /** Any page rectangle (it may reach past the page) drawn in colour at side x side. */
+  draw: (rect: Rect, side: number) => Image8;
+  /** Height scalings under which stretched diagram images become square. */
+  stretches?: number[];
+};
+
+function candidatesOf(page: Image8, stretches: number[] = []): { gray: Image8; candidates: Candidate[] } {
+  const gray = toGray(page);
+  const candidates = findBoards(gray);
+  for (const factor of stretches) candidates.push(...stretchedBoards(gray, factor, candidates));
+  return { gray, candidates };
+}
+
+/** Find and read every diagram on a page. */
+export async function readPage(page: Image8, options: DetectOptions): Promise<PageReading> {
+  const { candidates } = candidatesOf(page, options.stretches);
+  const boards: RawBoard[] = [];
+  for (const { rect: box, correlation } of candidates) {
+    const read = await readBoard(options.draw, box, options.model);
+    // Two found frames can settle on the same board.
+    if (boards.some((other) => overlap(other.rect, read.rect) > 0.5)) continue;
+    boards.push({ rect: read.rect, labels: read.labels, confidences: read.confidences, kinds: read.kinds, correlation, tiles: null, mask: read.mask });
+  }
+  return { candidateCount: candidates.length, boards };
+}
+
+export type TileDetectOptions = {
   model: TileClassifier;
   /** A sharper grayscale crop of a page rectangle, when the source holds more. */
   detail?: (rect: Rect) => Image8 | null | Promise<Image8 | null>;
@@ -463,11 +501,12 @@ export type DetectOptions = {
   stretches?: number[];
 };
 
-/** Find and read every diagram on a page, without the book's glyphs. */
-export async function readPage(page: Image8, options: DetectOptions): Promise<PageReading> {
-  const gray = toGray(page);
-  const candidates = findBoards(gray);
-  for (const factor of options.stretches ?? []) candidates.push(...stretchedBoards(gray, factor, candidates));
+/**
+ * The old engine, kept for comparison tools only: the fenshot tile reader
+ * on each found frame, without the book's glyphs.
+ */
+export async function readPageWithTiles(page: Image8, options: TileDetectOptions): Promise<PageReading> {
+  const { gray, candidates } = candidatesOf(page, options.stretches);
   const boards: RawBoard[] = [];
   for (const { rect: box, alternates, correlation } of candidates) {
     const read = await readPosition(gray, box, alternates, options.model);
@@ -475,7 +514,7 @@ export async function readPage(page: Image8, options: DetectOptions): Promise<Pa
     const [x, y, w, h] = read.rect;
     const sharper = options.detail ? await options.detail(read.rect) : null;
     const tiles = boardTiles(sharper ?? crop(gray, x, y, w, h));
-    boards.push({ rect: read.rect, labels: read.labels, confidences: read.confidences, kinds: read.kinds, correlation, tiles });
+    boards.push({ rect: read.rect, labels: read.labels, confidences: read.confidences, kinds: read.kinds, correlation, tiles, mask: null });
   }
   return { candidateCount: candidates.length, boards };
 }
@@ -491,9 +530,11 @@ export type Board = {
   needsReview: boolean;
   uncertain: string[];
   unread?: true;
-  /** The tile model's own reading and the squares, for learning the book's glyphs. */
+  /** The reading before any per-book glyphs, and the squares they were learned from (old engine only). */
   read: Labels;
-  tiles: TileGrid;
+  tiles: TileGrid | null;
+  /** Piece silhouettes in the board's frame, 512 x 512 (board model only). */
+  mask: Uint8Array | null;
 };
 
 const minimum = (values: Float32Array) => values.reduce((a, b) => Math.min(a, b), Infinity);
@@ -505,10 +546,10 @@ export function finishBoards(reading: PageReading, glyphs?: GlyphModel | null): 
   for (const raw of reading.boards) {
     let labels = raw.labels;
     let confidences = raw.confidences;
-    if (glyphs && Object.keys(glyphs).length) ({ labels, confidences } = applyGlyphs(glyphs, raw.tiles, labels, confidences, raw.kinds));
+    if (glyphs && Object.keys(glyphs).length && raw.tiles) ({ labels, confidences } = applyGlyphs(glyphs, raw.tiles, labels, confidences, raw.kinds));
     const average = mean32(confidences);
     const lowest = minimum(confidences);
-    const common = { rect: raw.rect, labels, read: raw.labels, tiles: raw.tiles, confidence: lowest, meanConfidence: average };
+    const common = { rect: raw.rect, labels, read: raw.labels, tiles: raw.tiles, mask: raw.mask, confidence: lowest, meanConfidence: average };
     if (!kingsPresent(labels) || average < 0.75) {
       // A clear printed grid that could not be read can still be set by hand.
       if (raw.correlation >= 0.8) {
@@ -732,8 +773,22 @@ export function recoverArt(rgb: Image8, rect: Rect, labels: Labels): Artwork {
   const original = crop(rgb, x, y, w, h);
   // Normalise to an exact 8-square grid only for movable layers.
   const size = Math.max(32, pyRound(Math.max(w, h) / 8));
-  const board = resize(original, size * 8, size * 8, INTER.CUBIC);
+  return { ...boardArt(resize(original, size * 8, size * 8, INTER.CUBIC), labels, null), original };
+}
+
+/** The side of one square for a board framed at ``rect``, for drawing its art. */
+export const artSquare = ([, , w, h]: Rect) => Math.max(32, pyRound(Math.max(w, h) / 8));
+
+/**
+ * Cut a board picture (exactly the 8x8 grid, a whole number of pixels per
+ * square) into a background and one movable cutout per piece. With the
+ * board model's silhouettes (512 x 512 in the same frame) the pieces are cut
+ * along them; without, the old engine's ``cutPiece`` is used.
+ */
+export function boardArt(board: Image8, labels: Labels, mask: Uint8Array | null): Artwork {
+  const size = board.width / 8;
   const tile = (r: number, c: number) => crop(board, c * size, r * size, size, size);
+  const silhouettes = mask ? resize({ width: 512, height: 512, channels: 1, data: mask }, board.width, board.height, INTER.LINEAR) : null;
   const empties: [Image8[], Image8[]] = [[], []];
   for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (labels[r * 8 + c] === "1") empties[parity(r, c)].push(tile(r, c));
   const background: Image8 = { ...board, data: new Uint8Array(board.data) };
@@ -749,7 +804,7 @@ export function recoverArt(rgb: Image8, rect: Rect, labels: Labels): Artwork {
       for (let yy = 0; yy < size; yy++) {
         background.data.set(bg.data.subarray(yy * size * channels, (yy + 1) * size * channels), ((r * size + yy) * board.width + c * size) * channels);
       }
-      const { alpha, quality: whole } = cutPiece(piece, bg);
+      const { alpha, quality: whole } = silhouettes ? modelCut(crop(silhouettes, c * size, r * size, size, size)) : cutPiece(piece, bg);
       const rgba = new Uint8Array(size * size * 4);
       for (let i = 0; i < size * size; i++) {
         rgba.set(piece.data.subarray(i * channels, i * channels + 3), i * 4);
@@ -763,5 +818,22 @@ export function recoverArt(rgb: Image8, rect: Rect, labels: Labels): Artwork {
       }
     }
   }
-  return { original, background, sprites, scores };
+  return { original: board, background, sprites, scores };
+}
+
+/**
+ * A square's silhouette as the cutout's alpha. Its quality is how decided
+ * the silhouette is: the share of the piece's pixels that are clearly in or
+ * out rather than half way, and nothing when the square holds no piece.
+ */
+function modelCut(square: Image8): { alpha: Image8; quality: number } {
+  let inside = 0;
+  let unsure = 0;
+  for (const v of square.data) {
+    if (v >= 128) inside++;
+    if (v > 50 && v < 205) unsure++;
+  }
+  const area = Math.max(inside, 1);
+  const quality = inside < square.data.length * 0.03 ? 0 : Math.max(0, Math.min(1, 1 - unsure / area));
+  return { alpha: square, quality };
 }

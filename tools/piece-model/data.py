@@ -176,7 +176,10 @@ class RealBoards(Dataset):
             crop = photometric(rng, crop)
         else:
             crop, _ = jitter_crop(img, rect, rng, amount=0, scale=0)
-        return to_tensor(crop), labels_tensor(labels), torch.zeros(1, SIZE, SIZE, dtype=torch.uint8), torch.tensor(float(weight)), torch.tensor(0.0)
+        out = (to_tensor(crop), labels_tensor(labels), torch.zeros(1, SIZE, SIZE, dtype=torch.uint8), torch.tensor(float(weight)), torch.tensor(0.0))
+        if getattr(self, "grid", False):
+            out += (torch.tensor([0.0, 0.0, 1.0, 1.0]),)
+        return out
 
 
 class SynthCache(Dataset):
@@ -219,8 +222,26 @@ class SynthCache(Dataset):
         img = cv2.cvtColor(cv2.imread(f"{self.folder}/{n}.jpg", cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
         sil = cv2.imread(f"{self.folder}/{n}.mask.png", cv2.IMREAD_GRAYSCALE).astype(np.float32) / 255
         rng = random.Random() if self.train else random.Random(n)
-        crop, m = jitter_crop(img, meta["rect"], rng, amount=0.07 if self.train else 0.03, scale=0.02 if self.train else 0.01)
+        grid = getattr(self, "grid", False)
+        # For the grid head: some crops as far off as a poor board finder's
+        # (their squares no longer line up, so they teach the grid alone).
+        big = grid and rng.random() < (0.3 if self.train else 0.5)
+        if big:
+            amount, scale = (rng.uniform(0.15, 0.6), rng.uniform(0.03, 0.12)) if rng.random() < 0.5 else (rng.uniform(0.6, 2.6), rng.uniform(0.03, 0.3))
+        else:
+            amount, scale = (0.07, 0.02) if self.train else (0.03, 0.01)
+        crop, m = jitter_crop(img, meta["rect"], rng, amount=amount, scale=scale)
         mask = cv2.warpAffine(sil, m, (SIZE, SIZE), flags=cv2.INTER_LINEAR)
         if self.train and rng.random() < 0.5:
             crop = photometric(rng, crop)
-        return to_tensor(crop), labels_tensor(meta["labels"]), torch.from_numpy(np.clip(mask * 255, 0, 255).astype(np.uint8))[None], torch.tensor(1.0), torch.tensor(1.0)
+        out = (to_tensor(crop), labels_tensor(meta["labels"]), torch.from_numpy(np.clip(mask * 255, 0, 255).astype(np.uint8))[None], torch.tensor(0.0 if big else 1.0), torch.tensor(1.0))
+        if grid:
+            out += (torch.from_numpy(grid_target(meta["rect"], m)),)
+        return out
+
+
+def grid_target(rect, m):
+    """Where the true grid lies in the crop: x0, y0, x1, y1 as fractions of the crop."""
+    x, y, w, h = rect
+    pts = np.array([[x, y, 1], [x + w, y + h, 1]], np.float64) @ np.asarray(m, np.float64).T
+    return (pts.reshape(-1) / SIZE).astype(np.float32)

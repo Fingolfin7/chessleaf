@@ -17,3 +17,6 @@ tmp/
 dist-app/
 src-tauri/target/
 src-tauri/gen/schemas/
+
+# The board model (tools/piece-model/export.py), too large for git.
+models/

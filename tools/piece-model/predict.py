@@ -19,7 +19,9 @@ from model import PieceNet
 def load(ckpt, device="cuda"):
     ck = torch.load(ckpt, map_location=device)
     model = PieceNet(ck.get("backbone", "resnet34d"), pretrained=False).to(device)
-    model.load_state_dict(ck["model"])
+    missing, unexpected = model.load_state_dict(ck["model"], strict=False)
+    # Checkpoints from before the grid head lack only that.
+    assert not unexpected and all(k.startswith("grid") for k in missing), (missing, unexpected)
     model.eval()
     return model
 

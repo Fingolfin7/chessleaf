@@ -26,7 +26,7 @@ const GLYPH_BOARDS = 32;
 const SCAN_LIMIT = 80;
 const GLYPH_VERSION = 2;
 /** How pieces are cut from a diagram; a change re-reads pages and relearns the book's pieces. */
-const ART_VERSION = 7;
+const ART_VERSION = 8;
 
 export type BookRecord = {
   id: string;

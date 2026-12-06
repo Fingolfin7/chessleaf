@@ -75,6 +75,11 @@ export type RenderedPage = {
   detail: (rect: Rect) => Image8 | null;
   /** Height scalings under which stretched diagram images become square. */
   stretches: number[];
+  /**
+   * Any rectangle of the page render (it may reach past the page) drawn
+   * afresh in colour at side x side pixels, for the board model.
+   */
+  square: (rect: Rect, side: number) => Image8;
   page: mupdf.Page;
   close: () => void;
 };
@@ -113,12 +118,31 @@ export function renderPage(book: OpenBook, index: number, tile = 64): RenderedPa
     sharp.destroy();
     return result;
   };
+  const square = (rect: Rect, side: number): Image8 => {
+    const [x, y, w, h] = rect;
+    const [left, top] = bounds;
+    // Page points to output pixels: the rectangle fills side x side exactly.
+    const sx = side / (w / scale);
+    const sy = side / (h / scale);
+    const x0 = Math.round((left + x / scale) * sx);
+    const y0 = Math.round((top + y / scale) * sy);
+    const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [x0, y0, x0 + side, y0 + side], false);
+    pixmap.clear(255);
+    const device = new mupdf.DrawDevice(mupdf.Matrix.scale(sx, sy), pixmap);
+    list.run(device, mupdf.Matrix.identity);
+    device.close();
+    device.destroy();
+    const result = copyPixels(pixmap);
+    pixmap.destroy();
+    return result;
+  };
   return {
     index,
     rgb,
     scale,
     bounds,
     detail,
+    square,
     stretches: stretchesOf(page),
     page,
     close: () => {

@@ -18,7 +18,7 @@ import { encodePng, openBook, renderPage, type RenderedPage } from "../../src/en
 import { crop, initCV, type Image8 } from "../../src/engine/cv";
 import { learnGlyphs, type GlyphSample } from "../../src/engine/glyphs";
 import { loadTileModel } from "../../src/engine/model";
-import { finishBoards, readPage, type PageReading, type Rect } from "../../src/engine/recognition";
+import { finishBoards, readPageWithTiles, type PageReading, type Rect } from "../../src/engine/recognition";
 
 const [booksDir, outDir, ...rest] = process.argv.slice(2);
 const option = (name: string) => {
@@ -90,7 +90,7 @@ for (const [number, name] of books.entries()) {
       const rendered = renderPage(book, index);
       let reading: PageReading;
       try {
-        reading = await readPage(rendered.rgb, { model, detail: rendered.detail, stretches: rendered.stretches });
+        reading = await readPageWithTiles(rendered.rgb, { model, detail: rendered.detail, stretches: rendered.stretches });
       } catch {
         rendered.close();
         continue;

@@ -4,8 +4,9 @@
 Only held-out books are scored unless --all is given.
 The engine's own readings (raw tile model, and final with the book's glyphs)
 are always scored; each PRED file (from predict.py) is scored as well.
-Boards labelled "skip" (unreadable or misframed by the board finder) are
-counted separately: they are failures of finding the board, not of reading it.
+Boards labelled "skip" are not scored. Boards the board finder misframed
+carry their true position, so reading from the engine's frame fails on
+them unless the frame is corrected (pipeline.py).
 """
 import json
 import os

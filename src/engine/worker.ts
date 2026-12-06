@@ -1,31 +1,29 @@
 /// <reference lib="webworker" />
 /**
- * The engine worker: draws pages, reads their diagrams, learns a book's own
- * piece shapes, and cuts movable artwork, away from the reader's thread.
+ * The engine worker: draws pages, reads their diagrams with the board model
+ * and cuts movable artwork, away from the reader's thread.
  */
-import modelUrl from "@scoriiu/fenshot/model/chess-tiles-v2.onnx?url";
+// The board model is built by tools/piece-model (export.py --mask) and kept
+// out of git; see HANDOFF.md.
+import modelUrl from "../../models/piecenet.onnx?url";
 import ortWasmUrl from "../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url";
 import { BookError, encodePng, openBook, renderPage, type OpenBook, type RenderedPage } from "./book";
-import { crop, initCV, type Image8 } from "./cv";
-import { deserializeGlyphs, learnGlyphs, serializeGlyphs, type GlyphSample } from "./glyphs";
-import { loadTileModel } from "./model";
+import { BOARD_SIDE, loadBoardModel, type BoardModel } from "./boardModel";
+import { initCV } from "./cv";
 import type { ArtResult, BoardResult, Request, Responses } from "./protocol";
-import { finishBoards, readPage, recoverArt, type Board, type Labels, type TileClassifier } from "./recognition";
+import { artSquare, boardArt, finishBoards, readPage, type Board, type Labels } from "./recognition";
 import { readLayer } from "./text";
 
-const GLYPH_BOARDS = 32;
-
-let ready: Promise<TileClassifier> | null = null;
-function engine(): Promise<TileClassifier> {
+let ready: Promise<BoardModel> | null = null;
+function engine(): Promise<BoardModel> {
   ready ??= (async () => {
     await initCV();
-    return loadTileModel(modelUrl, ortWasmUrl);
+    return loadBoardModel(modelUrl, ortWasmUrl);
   })();
   return ready;
 }
 
 const books = new Map<string, OpenBook>();
-const samples = new Map<string, GlyphSample[]>();
 /** The last pages drawn, so a picture and its reading share one render. */
 const drawn: { key: string; page: RenderedPage }[] = [];
 
@@ -47,8 +45,9 @@ function draw(bookId: string, index: number): RenderedPage {
   return page;
 }
 
-function artOf(rgb: Image8, rect: Board["rect"], labels: Labels): ArtResult {
-  const art = recoverArt(rgb, rect, labels);
+/** The board drawn afresh at its frame, cut along the model's silhouettes. */
+function artOf(page: RenderedPage, rect: Board["rect"], labels: Labels, mask: Uint8Array | null): ArtResult {
+  const art = boardArt(page.square(rect, artSquare(rect) * 8), labels, mask);
   return {
     original: encodePng(art.original),
     background: encodePng(art.background),
@@ -85,7 +84,6 @@ async function handle(request: Request): Promise<Responses[keyof Responses]> {
     case "close": {
       books.get(request.bookId)?.document.destroy();
       books.delete(request.bookId);
-      samples.delete(request.bookId);
       for (let i = drawn.length - 1; i >= 0; i--) {
         if (drawn[i].key.startsWith(request.bookId + ":")) drawn.splice(i, 1)[0].page.close();
       }
@@ -98,24 +96,17 @@ async function handle(request: Request): Promise<Responses[keyof Responses]> {
     case "page": {
       const model = await engine();
       const page = draw(request.bookId, request.index);
-      const glyphs = request.glyphs ? deserializeGlyphs(request.glyphs) : null;
       let reading: Awaited<ReturnType<typeof readPage>> = { candidateCount: 0, boards: [] };
       let failed = false;
       try {
-        reading = await readPage(page.rgb, { model, detail: page.detail, stretches: page.stretches });
+        reading = await readPage(page.rgb, { model, draw: page.square, stretches: page.stretches });
       } catch (error) {
         // A recognition fault must never prevent reading the page itself.
         console.error("Diagram recognition failed", error);
         failed = true;
       }
-      const { boards, unread } = finishBoards(reading, glyphs);
-      if (request.collect) {
-        const kept = samples.get(request.bookId) ?? [];
-        for (const board of [...boards, ...unread]) {
-          if (kept.length < GLYPH_BOARDS && board.meanConfidence >= 0.75) kept.push({ tiles: board.tiles, read: board.read });
-        }
-        samples.set(request.bookId, kept);
-      }
+      // The model reads each book as it is printed; there are no per-book glyphs to apply.
+      const { boards, unread } = finishBoards(reading, null);
       const { text, layer } = readLayer(page.page, page.scale);
       return {
         width: page.rgb.width,
@@ -124,29 +115,28 @@ async function handle(request: Request): Promise<Responses[keyof Responses]> {
         candidateCount: reading.candidateCount,
         boards: [...boards, ...unread].map(summary),
         art: [
-          ...boards.map((board) => artOf(page.rgb, board.rect, board.labels)),
+          ...boards.map((board) => artOf(page, board.rect, board.labels, board.mask)),
           // A clear board that could not be read is shown so it can be set by hand.
           ...unread.map((board) => {
-            const original = encodePng(crop(page.rgb, ...board.rect));
+            const original = encodePng(page.square(board.rect, artSquare(board.rect) * 8));
             return { original, background: original, sprites: {}, scores: {} };
           }),
         ],
         failed,
         text,
         layer,
-        samples: samples.get(request.bookId)?.length ?? 0,
+        samples: 0,
       };
     }
-    case "learn": {
-      const kept = samples.get(request.bookId) ?? [];
-      samples.delete(request.bookId);
-      const model = kept.length >= 6 ? learnGlyphs(kept) : {};
-      const changed = Object.values(model).reduce((sum, group) => sum + (group.changed ?? 0), 0);
-      return { model: Object.keys(model).length ? serializeGlyphs(model) : null, boards: kept.length, changed };
-    }
+    case "learn":
+      // Per-book glyph learning belonged to the old tile reader.
+      return { model: null, boards: 0, changed: 0 };
     case "art": {
+      // Pieces placed or corrected by hand: cut along the model's silhouettes for that frame.
+      const model = await engine();
       const page = draw(request.bookId, request.index);
-      return artOf(page.rgb, request.rect, request.rows.join("").split(""));
+      const { mask } = await model(page.square(request.rect, BOARD_SIDE));
+      return artOf(page, request.rect, request.rows.join("").split(""), mask);
     }
   }
 }

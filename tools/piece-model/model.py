@@ -49,6 +49,10 @@ class PieceNet(nn.Module):
         self.up2 = Up(128, ch[1], 64)
         self.up1 = Up(64, ch[0], 48)
         self.out = nn.Sequential(nn.Conv2d(48 + 3, 32, 3, padding=1), nn.ReLU(inplace=True), nn.Conv2d(32, 1, 1))
+        # Where the true 8x8 grid lies in the input (x0, y0, x1, y1 as fractions),
+        # to correct a board finder's frame.
+        self.grid_reduce = nn.Sequential(nn.Conv2d(ch[3], 16, 1), nn.ReLU(inplace=True))
+        self.grid = nn.Sequential(nn.Linear(16 * 32 * 32, 256), nn.GELU(), nn.Linear(256, 4))
         self.register_buffer("mean", torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1))
         self.register_buffer("std", torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1))
 
@@ -62,15 +66,27 @@ class PieceNet(nn.Module):
         ]
         return torch.cat(parts, 2)
 
-    def forward(self, x, with_mask=True):
+    def grid_box(self, f16):
+        g = F.adaptive_avg_pool2d(self.grid_reduce(f16), (32, 32)).flatten(1)
+        return self.grid(g) + torch.tensor([0.0, 0.0, 1.0, 1.0], device=g.device, dtype=g.dtype)
+
+    def forward(self, x, with_mask=True, with_grid=False):
         z = (x - self.mean) / self.std
         f2, f4, f8, f16, f32 = self.encoder(z)
         raw = self.tokens(f8, f16, f32)
         t = self.proj(raw) + self.pos
         t = self.context(t)
         logits = self.head(t) + self.local(raw)
+        if with_grid:
+            box = self.grid_box(f16)
+            if not with_mask:
+                return logits, None, box
+            return (*self._mask(x, f2, f4, f8, f16, f32, logits), box)
         if not with_mask:
             return logits, None
+        return self._mask(x, f2, f4, f8, f16, f32, logits)
+
+    def _mask(self, x, f2, f4, f8, f16, f32, logits):
         d = self.up4(f32, f16)
         d = self.up3(d, f8)
         d = self.up2(d, f4)

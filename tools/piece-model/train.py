@@ -53,17 +53,25 @@ def evaluate(model, loader, device):
     model.eval()
     squares = wrong = boards = bad = 0
     iou_num = iou_den = 0.0
+    grid_err, grid_n = 0.0, 0
     with torch.no_grad():
-        for x, y, m, w, has_mask in loader:
+        for batch in loader:
+            x, y, m, w, has_mask = batch[:5]
             x, y = x.to(device).float() / 255, y.to(device)
             m = m.float() / 255
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                logits, mask = model(x, with_mask=bool(has_mask.sum()))
+                out = model(x, with_mask=bool(has_mask.sum()), with_grid=len(batch) > 5)
+            logits, mask = out[0], out[1]
+            if len(batch) > 5 and has_mask.sum():
+                sel = has_mask > 0
+                grid_err += ((out[2].float().cpu()[sel] - batch[5][sel]).abs() * 8).sum().item()
+                grid_n += int(sel.sum()) * 4
+            keep = (w > 0).to(device)
             pred = logits.float().argmax(-1)
-            err = (pred != y).sum(1)
-            squares += y.numel()
+            err = (pred != y).sum(1)[keep]
+            squares += int(keep.sum()) * 64
             wrong += err.sum().item()
-            boards += len(y)
+            boards += int(keep.sum())
             bad += (err > 0).sum().item()
             if mask is not None:
                 p = (mask.float() > 0).cpu()
@@ -71,7 +79,10 @@ def evaluate(model, loader, device):
                 iou_num += (p & t).sum().item()
                 iou_den += (p | t).sum().item()
     model.train()
-    return {"square_err": wrong / max(squares, 1), "board_err": bad / max(boards, 1), "boards": boards, "mask_iou": iou_num / iou_den if iou_den else None}
+    res = {"square_err": wrong / max(squares, 1), "board_err": bad / max(boards, 1), "boards": boards, "mask_iou": iou_num / iou_den if iou_den else None}
+    if grid_n:
+        res["grid_err_squares"] = grid_err / grid_n
+    return res
 
 
 def main():
@@ -87,6 +98,7 @@ def main():
     ap.add_argument("--backbone", default="resnet34d")
     ap.add_argument("--no-pseudo", action="store_true")
     ap.add_argument("--cache", action="store_true", help="draw synthetic boards from the pre-rendered cache")
+    ap.add_argument("--grid", action="store_true", help="also train the grid-correction head")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     torch.backends.cudnn.benchmark = True
@@ -99,6 +111,7 @@ def main():
     print(f"real training boards: {len(real)} ({sum(it[3] > 1 for it in real)} hand-labelled) from {len(books)} books", flush=True)
     synth_ds = data.SynthCache(f"{ROOT}/synth") if args.cache else data.SynthBoards(f"{ROOT}/pack", 10**7, positions=positions)
     real_ds = data.RealBoards(real)
+    synth_ds.grid = real_ds.grid = args.grid
     both = ConcatDataset([synth_ds, real_ds])
     n_s = len(synth_ds)
     # Sample real boards at the requested share; within them, hand labels and smaller books get more weight.
@@ -117,6 +130,7 @@ def main():
 
     val_sets = {}
     synth_val = data.SynthCache(f"{ROOT}/synth-val", train=False)
+    synth_val.grid = args.grid
     val_sets["synth_unseen_sets"] = DataLoader(synth_val, batch_size=16, num_workers=4)
     held = [b for b in os.listdir(f"{ROOT}/real") if data.held_out(b)]
     held_items = data.load_real(f"{ROOT}/real", labels_dir, books=set(held), pseudo=False)
@@ -125,7 +139,8 @@ def main():
 
     model = PieceNet(args.backbone).to(device)
     if args.init:
-        model.load_state_dict(torch.load(args.init, map_location=device)["model"])
+        missing, unexpected = model.load_state_dict(torch.load(args.init, map_location=device)["model"], strict=False)
+        assert not unexpected and all(k.startswith("grid") for k in missing), (missing, unexpected)
     enc = [p for n, p in model.named_parameters() if n.startswith("encoder.")]
     rest = [p for n, p in model.named_parameters() if not n.startswith("encoder.")]
     opt = torch.optim.AdamW([{"params": enc, "lr": args.lr * 0.5}, {"params": rest, "lr": args.lr}], weight_decay=0.02)
@@ -142,7 +157,8 @@ def main():
     model.train()
     step = start
     run = {"cls": 0.0, "mask": 0.0, "n": 0}
-    for x, y, m, w, has_mask in loader:
+    for batch in loader:
+        x, y, m, w, has_mask = batch[:5]
         if step >= args.steps:
             break
         f = min(1, (step + 1) / warm) * 0.5 * (1 + math.cos(math.pi * min(1, step / args.steps)))
@@ -152,11 +168,17 @@ def main():
         x = x.float() / 255
         m = m.float() / 255
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            logits, mask = model(x)
+            out = model(x, with_grid=args.grid)
+        logits, mask = out[0], out[1]
         ce = F.cross_entropy(logits.float().reshape(-1, 13), y.reshape(-1), reduction="none", label_smoothing=0.03).view(-1, 64).mean(1)
-        cls = (ce * w).sum() / w.sum()
+        cls = (ce * w).sum() / w.sum().clamp(min=1e-6)
         ml = dice_bce(mask.float(), m, has_mask)
         loss = cls + 0.5 * ml
+        if args.grid:
+            target = batch[5].to(device)
+            gl = (F.smooth_l1_loss(out[2].float() * 8, target * 8, reduction="none", beta=0.1).mean(1) * has_mask).sum() / has_mask.sum().clamp(min=1)
+            loss = loss + 0.5 * gl
+            run["grid"] = run.get("grid", 0.0) + gl.item()
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
@@ -167,6 +189,8 @@ def main():
         run["n"] += 1
         if step % 100 == 0:
             rec = {"step": step, "cls": run["cls"] / run["n"], "mask": run["mask"] / run["n"], "lr": opt.param_groups[1]["lr"], "sec": round(time.time() - t0)}
+            if "grid" in run:
+                rec["grid"] = run["grid"] / run["n"]
             run = {"cls": 0.0, "mask": 0.0, "n": 0}
             if step % 1000 == 0 or step == args.steps:
                 for name, vl in val_sets.items():

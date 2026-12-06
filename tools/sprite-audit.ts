@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { encodePng, openBook, renderPage } from "../src/engine/book";
 import { initCV, type Image8 } from "../src/engine/cv";
 import { loadTileModel } from "../src/engine/model";
-import { finishBoards, readPage, recoverArt } from "../src/engine/recognition";
+import { finishBoards, readPageWithTiles, recoverArt } from "../src/engine/recognition";
 import { chooseSprites } from "../src/local/library";
 
 const [booksDir, outDir, ...rest] = process.argv.slice(2);
@@ -96,7 +96,7 @@ for (const [number, name] of books.entries()) {
       if (pages >= pageLimit) break;
       pages++;
       const rendered = renderPage(book, index);
-      const reading = await readPage(rendered.rgb, { model, detail: rendered.detail, stretches: rendered.stretches });
+      const reading = await readPageWithTiles(rendered.rgb, { model, detail: rendered.detail, stretches: rendered.stretches });
       const { boards } = finishBoards(reading, null);
       const scoredBoards: Scored[] = [];
       pages_.push({ index, boards: scoredBoards });
