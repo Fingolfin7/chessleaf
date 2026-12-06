@@ -1,6 +1,6 @@
 # Current development checkpoint
 
-Updated 2026-12-04. The last "Session checkpoint" section records the current app build. Earlier sections are historical.
+Updated 2026-12-06. The last "Session checkpoint" section records the current app build; on branch `piece-model`, the "Board model" section at the end describes the learned piece reader that replaces the hand-built one. Earlier sections are historical.
 
 ## Product goal
 
@@ -257,3 +257,59 @@ The owner asked for a design/UX pass: controls beside the page (dockable left, r
 - **Phone sheet**: dragging the grip up shows more of the sheet; dragging down shows less, or closes the diagram when the sheet is already small. A tap still toggles. A pinned board follows the drag (`chessleaf:panel-moved` event, measured in `usePinnedRect`).
 - **Builds verified 2026-12-04**: `npm run app:build` gives `src-tauri/target/release/bundle/nsis/Chessleaf_0.1.0_x64-setup.exe`. The release exe was launched against the real library and the new layout drew correctly. Android: `npx tauri android build --apk --target aarch64`, then zipalign and apksigner, gives `dist-app/Chessleaf-0.1.0-arm64.apk`, signed with the debug key. apksigner needs `JAVA_HOME` and the jbr `bin` on `PATH`. It was not installed on the phone; that waits for the owner.
 - **Pinned board follows a dock change** (c7542b3): switching between left and right keeps the board space the same size, so no ResizeObserver fired and the board stayed where the panel had been (the owner saw it on the right with the panel on the left). `StudyPanel` now dispatches `chessleaf:panel-moved` whenever `layout` changes. Checked with `tmp/ui-review/dockmove.mjs` (board vs slot offset 0 after each dock; 1061px before the fix). Both builds were rebuilt with it; `tauri android build` also needs `JAVA_HOME` set to the jbr.
+
+## Board model (branch `piece-model`, 2026-12-05/06, Opus 5.5)
+
+The owner asked for a learned piece extraction and recognition model, tested against the hand-built engine, aiming at "virtually any art style or book" with zero misread pieces or failed loads. On this branch the model **replaces** the old reader outright (no toggle): it is being evaluated as a full replacement for main's engine.
+
+### What the app does now
+
+- `src/engine/boardModel.ts` loads `models/piecenet.onnx` (onnxruntime-web, wasm, one thread). One look takes a 512 x 512 RGB picture of a framed board and returns the 64 squares' class probabilities, where the true grid lies in the picture, and a piece-silhouette mask.
+- `readBoard` starts from the board finder's frame (`findBoards`, unchanged), moves the frame to where the model sees the grid (when off by at least 0.12 of a square, then refinements of 0.04 or more, at most 3 rounds), and reads the squares. `RenderedPage.square(rect, side)` draws any page rectangle (it may reach past the page) at full source resolution.
+- `readPage` reads every candidate. Frames that overlap after correction keep only the surer reading (printed diagrams never overlap; this removes duplicate finds and frames straddling two boards).
+- Cut-outs: `boardArt` takes alpha from the model's mask instead of `cutPiece`; the clean background still comes from `alignedTemplate`. The per-book glyph learner is gone from the app path (`learn` returns nothing), and `ART_VERSION` is 8 so cached pages are read again.
+- `finishBoards` is unchanged except that a diagram read confidently but printed without both kings (pawn structures, piece exercises, empty boards) is marked `kingless`. It is still shown with its original art and cannot be played as printed; the warning says so instead of "could not be read".
+- The old tile reader stays as `readPageWithTiles` for the comparison tools only.
+- `vite.config.ts` ignores `tmp/` and `models/`: the dev server stalled watching hundreds of thousands of training files.
+
+The model file is not committed (`models/` is ignored, about 142 MB). Rebuild it as below, or copy it from the owner's machine.
+
+### Model and training (tools/piece-model, Python venv in `tmp/train-venv`: torch 2.11 cu128, timm, opencv, onnx, onnxruntime, pillow, fonttools)
+
+- `model.py`: PieceNet. timm resnet34d encoder, a 4-layer transformer over per-square tokens (13 classes `1KQRBNPkqrbnp`, image order), a U-Net silhouette head at half resolution, and a grid head (stride-16 features pooled to 32 x 32, an MLP to the true grid's x0, y0, x1, y1).
+- Synthetic boards (`assets.py` builds the piece pack from diagram fonts and Lichess sets in `tmp/piece-data/assets`; `synth.py` draws boards; `gen_cache.py` pre-renders them to `tmp/piece-data/synth`): 63 piece sets on plain, tinted, hatched, dotted and textured squares, printed badly (resampling, blur, binarising, halftone, JPEG, noise). They also carry marks that are not pieces (numbers and letters, dots, rings, crosses, stars, triangles, arrows, highlights, inner coordinates, smudges), and sets reshaped per board (aspect, shear, stroke). Boards from 100000 on have the marks; from 160000 on also stars and triangles.
+- Real boards: `harvest.ts` reads every book with the old engine and saves each found board (`tmp/piece-data/real/<book>/`). Hand labels are in `tmp/piece-data/labels/<book>.json` (264 held-out boards from 22 books plus training-book labels), made with `review.py` sheets, `disagree.py` (model against engine, settled by eye) and `fixlabel.py`. Old-engine readings serve as weak pseudo labels for the other training-book boards.
+- Held out: the 19 books in `data.HOLDOUT` (Colle, Smirnov, the Master Chess series, Averbakh, Batsford Openings, 1001 Sacrifices, Chess Middlegames, Silman, Korchnoi, both 100 Endgames, Tactics Time, both Blindfold books, Comprehensive Rook Endings, Desert Island, both My System scans, Nunn's Understanding Middlegames, Hellsten's Endgame Strategy) and 6 piece sets (`HOLDOUT_SETS`). None of them is trained on.
+- Train: `python tools/piece-model/train.py --out tmp/piece-data/runs/v3 --steps 30000 --batch 8 --real 0.45 --workers 5 --cache --grid` (RTX 3050 4 GB laptop GPU, about 33 s per 100 steps, under 3 hours). Big-jitter crops (frames off by up to 2.6 squares) teach the grid head; their classes carry no weight.
+- `average.py OUT.pt CKPT...` averages late checkpoints of one run (stochastic weight averaging).
+- Export: `python tools/piece-model/export.py CKPT models/piecenet.onnx --mask`.
+
+### Testing tools
+
+- `score.py PRED.jsonl [--detail]`: boards exactly right against the held-out hand labels, also for the old engine. `e2e.ts BOOKS_DIR MODEL.onnx OUT.jsonl` is the app path end to end (render, find, correct, read, finish) on the labelled pages. `pipeline.py CKPT OUT.jsonl` is the same reading in Python from the old engine's frames (`wide.ts` makes the pictures), fast on the GPU; `--tta` averages nudged frames (+1 board, five times the cost, not used).
+- `sweep.ts BOOKS_DIR MODEL.onnx OUT_DIR [--pages 6]`: every book, up to 6 pages with diagrams each, read by the model and by the old engine side by side (books that fail to open, boards only one reader keeps, unread boards, disagreements), with board crops for review.
+- `errors.py`, `zoomsq.py`, `pipe_sheet.py`: sheets of the wrong squares. `cut_score.py synth CKPT` and `cut_real.py`: cut-outs against true silhouettes and side by side on real books.
+
+### Results
+
+Held-out test: 264 hand-labelled diagrams from 22 books never trained on (12 per book, spread over each book). "Right" means all 64 squares right.
+
+| Reader | Boards right | Wrong squares | Not found or unread |
+|---|---|---|---|
+| main's engine: fenshot tile model | 173 (65.5%) | 386 | |
+| main's engine with per-book glyphs (what main ships) | 201 (76.1%) | 271 | |
+| board model, app path (`e2e.ts`), first version (step 4000) | 248 (93.9%) | 39 | 5 unread |
+| board model v4 + whole-square frame search, app path | **259 (98.1%)** | **6** | **0** |
+
+- The 5 boards still wrong with v4 are degraded beyond easy reading: two My System squares in a dithered scan (a rook's colour, a pawn read as a bishop), a Batsford corner rook and pawn lost in scanner noise, a Batsford queen's colour, and a faint mark in Delavilla read as a rook.
+- Model versions: v3 is 30k steps from scratch (`runs/v3/final.pt`); v4 (`runs/v4/final.pt`, shipped) is 6k steps at a low learning rate from the average of v3's steps 23k to 29k, adding stars and triangles to the marks. On the faster Python test (`pipeline.py --lattice`) v3 final gets 260/264 and v4 261/264.
+- Whole-square frame search (`readBoard`): when the grid head does not settle (it still points 0.12 of a square away, has moved 0.75 squares, or has bent the frame out of square), the found frame is also tried shifted by one or two whole squares each way, and the frame the head is surest of wins. A board finder's frame off by whole ranks looks almost like the right one, and the head alone only crept toward it (two Blindfold boards were two ranks off). On the test pages this costs about 3% more looks.
+- All 80 books (`sweep.ts`, up to 6 pages with diagrams each, against the old engine): every book opens. Three books have no diagrams on the pages tried and none to find (500 Pirc Miniatures and Nimzowitsch Move by Move are text-only, Chess Challenge Programme is a flyer). Invisible Chess Moves prints its diagrams in a broken chess font: the PDF itself draws plain letters, so no image reader can read them (reading the text with the font's letter map would be a separate feature). One Aagaard EPUB page draws a board from two half pictures; both readers flag it for review. In the first sweep (step 10000) the model read every board the old engine read plus five more, and left none unread but true kingless diagrams (24, most of them empty visualisation boards). Of 427 squares where the two disagreed, the model was wrong once (a ★ read as a queen, fixed in v4); the old engine was wrong in all the others. In The Ultimate Chess Puzzle Book puzzle 640, the white queen and rook are printed solid like black pieces; the model reads them as white, as the book's solution confirms.
+- Cut-outs on synthetic boards with exact silhouettes (held-out piece sets): engine `cutPiece` mean IoU 0.746, 6.7% good (IoU 0.9 or more), 19.7% broken (under 0.7); model 0.893, 73.4% good, 3.8% broken. On hatched dark squares, broken cut-outs fall from 33% to 4%. Side-by-side sheets on real books are in `tmp/piece-data/cut/real-sheets/`.
+- Speed (not yet worked on; accuracy came first): about 2 to 3 seconds per look in onnxruntime-web wasm on one thread, one or two looks per board, so a page with two diagrams takes about 5 to 10 seconds after the model loads. The file is 142 MB. A smaller backbone, int8 quantisation, more threads or WebGPU are the obvious next steps.
+
+### Next
+
+1. Speed and size (see above), then time it on the Pixel.
+2. The worker no longer learns per-book glyphs; the code is still in `glyphs.ts` for the old reader. Remove it once the model path is accepted.
+3. More hand labels from hard styles (dithered and noisy scans) and another fine-tune; the remaining errors are all there.

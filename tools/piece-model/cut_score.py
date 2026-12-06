@@ -55,6 +55,8 @@ def summary(name, rows):
 def main():
     ckpt = sys.argv[2]
     items = [json.loads(l) for l in open("tmp/piece-data/cut/synth-list.jsonl")]
+    # Boards whose validation record has since been regenerated are skipped.
+    items = [it for it in items if os.path.exists(f"tmp/piece-data/synth-val/{it['key']}.json")]
     meta = {it["key"]: json.load(open(f"tmp/piece-data/synth-val/{it['key']}.json")) for it in items}
     pm = model_masks(ckpt, [it["image"] for it in items])
     res = {"engine cutPiece": [], "model": []}
