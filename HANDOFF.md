@@ -1,6 +1,6 @@
 # Current development checkpoint
 
-Updated 2026-12-06. The last "Session checkpoint" section records the current app build; on branch `piece-model`, the "Board model" section at the end describes the learned piece reader that replaces the hand-built one. Earlier sections are historical.
+Updated 2026-12-06. The current `piece-model` build and its verification are recorded in [the recognition performance checkpoint](#session-checkpoint-2026-12-06-recognition-performance). Opus's board-model section records the original training and evaluation. Earlier checkpoints are historical.
 
 ## Product goal
 
@@ -262,7 +262,7 @@ The owner asked for a design/UX pass: controls beside the page (dockable left, r
 
 The owner asked for a learned piece extraction and recognition model, tested against the hand-built engine, aiming at "virtually any art style or book" with zero misread pieces or failed loads. On this branch the model **replaces** the old reader outright (no toggle): it is being evaluated as a full replacement for main's engine.
 
-### What the app does now
+### Implementation at the Opus checkpoint
 
 - `src/engine/boardModel.ts` loads `models/piecenet.onnx` (onnxruntime-web, wasm, one thread). One look takes a 512 x 512 RGB picture of a framed board and returns the 64 squares' class probabilities, where the true grid lies in the picture, and a piece-silhouette mask.
 - `readBoard` starts from the board finder's frame (`findBoards`, unchanged), moves the frame to where the model sees the grid (when off by at least 0.12 of a square, then refinements of 0.04 or more, at most 3 rounds), and reads the squares. `RenderedPage.square(rect, side)` draws any page rectangle (it may reach past the page) at full source resolution.
@@ -272,7 +272,7 @@ The owner asked for a learned piece extraction and recognition model, tested aga
 - The old tile reader stays as `readPageWithTiles` for the comparison tools only.
 - `vite.config.ts` ignores `tmp/` and `models/`: the dev server stalled watching hundreds of thousands of training files.
 
-The model file is not committed (`models/` is ignored, about 142 MB). Rebuild it as below, or copy it from the owner's machine.
+The full-precision model file is not committed (about 142 MB; `models/` is ignored except the compact model). Rebuild it as below, or copy it from the owner's machine.
 
 ### Model and training (tools/piece-model, Python venv in `tmp/train-venv`: torch 2.11 cu128, timm, opencv, onnx, onnxruntime, pillow, fonttools)
 
@@ -308,8 +308,52 @@ Held-out test: 264 hand-labelled diagrams from 22 books never trained on (12 per
 - Cut-outs on synthetic boards with exact silhouettes (held-out piece sets): engine `cutPiece` mean IoU 0.746, 6.7% good (IoU 0.9 or more), 19.7% broken (under 0.7); model 0.893, 73.4% good, 3.8% broken. On hatched dark squares, broken cut-outs fall from 33% to 4%. Side-by-side sheets on real books are in `tmp/piece-data/cut/real-sheets/`.
 - Speed (not yet worked on; accuracy came first): about 2 to 3 seconds per look in onnxruntime-web wasm on one thread, one or two looks per board, so a page with two diagrams takes about 5 to 10 seconds after the model loads. The file is 142 MB. A smaller backbone, int8 quantisation, more threads or WebGPU are the obvious next steps.
 
-### Next
+### Follow-up identified at the Opus checkpoint
 
 1. Speed and size (see above), then time it on the Pixel.
 2. The worker no longer learns per-book glyphs; the code is still in `glyphs.ts` for the old reader. Remove it once the model path is accepted.
 3. More hand labels from hard styles (dithered and noisy scans) and another fine-tune; the remaining errors are all there.
+
+## Session checkpoint, 2026-12-06: recognition performance
+
+The Windows and Android Tauri builds use the compact PieceNet model on `piece-model`. The current Android APK was signed and installed in place on the owner's Pixel 9 over Wi-Fi. The owner reported **1 to 2 seconds per page turn** after the native inference and read-ahead update, down from about **7 seconds** on the prior WebAssembly-only build. This is a real-use report. Controlled cold-page, startup, memory and battery measurements on the physical phone are still open.
+
+### Current reader path
+
+- **Page display.** `src/main.tsx` gets the printed image independently of diagram recognition and warms the next image. `book.ts` encodes the printed page directly from the MuPDF pixmap. The renderer starts on demand, and OpenCV loads when recognition first needs it. Page turns remain available while the boards are being prepared.
+- **Recognition and cached art.** PieceNet reads the grid, all 64 square labels and the piece silhouettes for each new diagram. The library collects reusable piece artwork from confidently read pages and caches completed readings on disk. Existing version 8 readings, diagram IDs and saved corrections remain usable. Model failures leave the printed page readable and allow a fresh attempt on the next visit.
+- **One page of read-ahead.** After the current page is ready and has stayed open for 1.4 seconds, `src/local/library.ts` can recognise the next page. Turning to it keeps its in-flight work. Jumping somewhere else or hiding the app cancels the speculative read. A running model call can finish before cancellation takes effect. Read-ahead leaves reading progress alone. The older upfront whole-book artwork scan and per-book glyph learning are off the active path.
+- **Android inference.** `androidModel.ts` and `BoardInference.kt` pass the same compact ONNX model and board crops through an origin-scoped binary WebView bridge. ONNX Runtime Android 1.26.0 runs the model on the CPU with two threads and thread spinning disabled. Windows and the browser use the WebAssembly worker, which is also the Android fallback. The runtime releases its model session or worker after 45 seconds of inactivity.
+- **Packaged worker startup.** Tauri blocked the first optimized build's nested worker. The app window now starts the WebAssembly inference worker and gives the rendering worker a `MessagePort`. Verify recognition in a packaged app as well as in Chrome when changing this path.
+
+### Model and validation
+
+- **Model size.** The full v4 export is `models/piecenet.onnx` (142,290,088 bytes). The app bundles `models/piecenet-compact.onnx` (36,213,439 bytes, **74.5% smaller**). `tools/piece-model/quantize.py` applies static per-channel INT8 quantization to selected layers. It used 16 sampled boards from the synthetic training cache for this artifact. Only one copy of the compact model is bundled. The APK grew from 63.5 MB to 91.1 MB when the native runtime was added.
+- **Rebuild the model** in the training environment from the repository root. Start with the v4 checkpoint and the synthetic cache described above. Keep weights, private books and extracted art in the ignored local folders.
+
+  ```powershell
+  New-Item -ItemType Directory -Force models | Out-Null
+  python tools/piece-model/export.py tmp/piece-data/runs/v4/final.pt models/piecenet.onnx --mask
+  python tools/piece-model/quantize.py models/piecenet.onnx models/piecenet-compact.onnx
+  ```
+
+  The verified compact model has SHA-256 `E8FFD64BFC29D7D6C8E461ED42664F6749F72C3116A37D7A4E10CAAE7FB68452`.
+
+| Reader | Exact boards out of 264 | Wrong squares | Missing or unread |
+| --- | ---: | ---: | ---: |
+| `main` tile model with book glyphs | 201 (76.1%) | 271 | |
+| Opus v4, full precision | 259 (98.1%) | 6 | 0 |
+| Compact v4, INT8 | 258 (97.7%) | 7 | 0 |
+
+- An exact board has all 64 squares right. In a separate check covering 1,778 synthetic piece cutouts, mean silhouette IoU was 0.888 for full v4 and 0.886 for compact v4. The Android runtime change and read-ahead use the same compact weights. The 264-board score comes from the model comparison runs. The Android emulator test verified the packaged native path with a synthetic PDF and showed a playable board on a prefetched turn.
+- **Timing evidence.** In an x86 Android emulator, native model calls took about 0.3 to 0.8 seconds each. One diagram can need several calls. In the first optimization pass, a Windows Chrome test on a scanned PDF measured a median of 271 ms to display the printed image on five uncached jumps, compared with 1,842 ms on `main`. Those Windows measurements cover the page image, and cold board recognition still took seconds. A later Windows browser check showed the printed page and three playable boards in 185 ms after read-ahead had finished. These benchmarks are separate from the owner's reported Pixel page-turn timing.
+
+### Builds and checks
+
+| Build | Latest local artifact |
+| --- | --- |
+| Windows x64 NSIS installer | `src-tauri/target/release/bundle/nsis/Chessleaf_0.1.0_x64-setup.exe` |
+| Signed Android arm64 APK | `dist-app/Chessleaf-0.1.0-arm64-native-ahead.apk` |
+
+- Build and signing instructions are in the [README](README.md#build-the-apps). The APK uses the same local Android debug signing key as the prior build. `adb install -r` preserved the library and confirmed the update in place. The source changes and the compact model are committed on `piece-model`.
+- The latest code passed TypeScript, 41 unit tests and six production reader tests on desktop and a mobile viewport. The packaged Windows smoke test showed two playable diagrams on the existing Colle page. The Android emulator exercised the actual native runtime. Local comparison output is in `tmp/piece-data/e2e-q8.jsonl`, `tmp/opt-reader-benchmark-final.log` and `tmp/opt-native-reader.log`.

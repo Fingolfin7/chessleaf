@@ -1,8 +1,10 @@
 # Third-party notices
 
-## Recognition model
+## Recognition models
 
-Chessleaf uses the `chess-tiles-v2.onnx` model from `@scoriiu/fenshot` 0.1.5, distributed by SORTINO LABS S.R.L. (Kibitzo). The app performs diagram detection and artwork recovery on the device and uses the package's trained tile classifier. The model is installed with npm.
+The `piece-model` app build uses Chessleaf's compact PieceNet model for piece recognition and silhouettes. The [training and export notes](HANDOFF.md#model-and-validation) record the inputs and tooling.
+
+The reference tile reader and comparison tools use `chess-tiles-v2.onnx` from `@scoriiu/fenshot` 0.1.5, distributed by SORTINO LABS S.R.L. (Kibitzo) and installed with npm.
 
 Upstream: https://github.com/scoriiu/fenshot
 MIT License
@@ -47,6 +49,7 @@ The installed engine's licence and source directions are also available from the
 | `mupdf` (MuPDF.js and WebAssembly) | AGPL-3.0-or-later. The package README also identifies upstream commercial licensing. |
 | `@techstark/opencv-js` (OpenCV.js and WebAssembly) | Apache-2.0 |
 | `onnxruntime-web` (ONNX Runtime Web and WebAssembly) | MIT |
+| [ONNX Runtime Android 1.26.0](https://central.sonatype.com/artifact/com.microsoft.onnxruntime/onnxruntime-android/1.26.0) | MIT |
 | Tauri 2 and its JS API, CLI, dialog, filesystem, and HTTP plugins | MIT OR Apache-2.0 |
 | React, React DOM, and Vite | MIT |
 | `chess.js` | BSD-2-Clause |
