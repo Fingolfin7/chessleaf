@@ -19,7 +19,6 @@ async function body<T>(request: Request): Promise<T> {
 const BOOK = "([a-f0-9]{20})";
 
 export function libraryRoutes(library: LocalLibrary): Route[] {
-  const reading = <T>(work: () => Promise<T>) => library.reading(work);
   return [
     ["GET", /^\/api\/book$/, async () => library.mostRecentBook()],
     ["GET", /^\/api\/books$/, async () => ({ books: await library.listBooks() })],
@@ -39,8 +38,15 @@ export function libraryRoutes(library: LocalLibrary): Route[] {
       new RegExp(`^/api/books/${BOOK}/progress$`),
       async ({ params: [id], request }) => library.saveProgress(id, (await body<{ page: number }>(request)).page),
     ],
-    ["GET", new RegExp(`^/api/books/${BOOK}/artwork$`), async ({ params: [id] }) => library.artworkStatus(id)],
-    ["GET", new RegExp(`^/api/books/${BOOK}/pages/(\\d+)$`), ({ params: [id, n] }) => reading(() => library.pageView(id, Number(n)))],
+    ["GET", new RegExp(`^/api/books/${BOOK}/pages/(\\d+)$`), async ({ params: [id, n], request, url }) => {
+      const index = Number(n);
+      library.prioritizePage(id, index);
+      const page = await library.pageView(id, index, request.signal);
+      if (!url.searchParams.has("analysis")) return page;
+      // Saved analysis that cannot be read must not keep the page's diagrams from opening.
+      const analysis = await library.pageAnalysis(id, index, page).catch(() => ({ analysis: {} }));
+      return { ...page, ...analysis };
+    }],
     [
       "PUT",
       new RegExp(`^/api/books/${BOOK}/diagrams/(p\\d+-b\\d+)$`),
@@ -86,7 +92,7 @@ export function createRouter(library: LocalLibrary, store: Store, extra: Route[]
       // Pictures are served as files for anything that fetches them.
       let match = /^\/api\/books\/([a-f0-9]{20})\/pages\/(\d+)\/image$/.exec(path);
       if (match && request.method === "GET") {
-        const file = await library.reading(() => library.pageImage(match![1], Number(match![2])));
+        const file = await library.pageImage(match[1], Number(match[2]), request.signal);
         return new Response((await store.read(file)) as BodyInit, { headers: { "Content-Type": "image/png" } });
       }
       match = /^\/api\/books\/([a-f0-9]{20})\/assets\/([A-Za-z0-9_-]+\.png)$/.exec(path);
@@ -104,6 +110,7 @@ export function createRouter(library: LocalLibrary, store: Store, extra: Route[]
       }
       return json({ detail: "Not found" }, 404);
     } catch (error) {
+      if (request.signal.aborted) throw request.signal.reason;
       if (error instanceof ApiError) return json({ detail: error.detail }, error.status);
       console.error(error);
       return json({ detail: "Something went wrong on this device. Try again." }, 500);

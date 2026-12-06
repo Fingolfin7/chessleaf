@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
 class MainActivity : TauriActivity() {
+  private val boardInference = BoardInference()
   @Volatile private var askingLocalNetwork = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -21,7 +22,13 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    boardInference.attach(webView)
     webView.addJavascriptInterface(LocalNetworkBridge(), "chessleafAndroid")
+  }
+
+  override fun onDestroy() {
+    boardInference.close()
+    super.onDestroy()
   }
 
   private fun hasLocalNetwork() =

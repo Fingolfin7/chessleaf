@@ -1,17 +1,15 @@
 # Chessleaf local-first plan
 
-## Status, 2026-12-04
+## Status, 2026-12-06
 
-What was built differs from the plan below in these ways (details in `HANDOFF.md`):
+- **One app, two installs.** The React reader ships in Tauri 2 on Windows and Android. MuPDF and OpenCV run on-device, and the compact board model handles piece recognition and cutouts. Android can run the model through native ONNX Runtime, while Windows and browser development use WebAssembly.
+- **Page turns.** The printed image can appear before its diagrams are ready. The app caches recognised pages and reads one page ahead during a pause. The owner reported 1 to 2 seconds per page turn on the updated Pixel 9 build. The [handoff](../HANDOFF.md#session-checkpoint-2026-12-06-recognition-performance) records model scores and the separate benchmarks.
+- **Sync on home Wi-Fi.** The computer listens while phone sync is on. The phone scans the QR code or enters the address and 12-letter code. The latest edit wins per record, with deletions kept as tombstones. Keeping both sides of a conflicting correction is still open.
+- **Books copy automatically** during sync and are checked against their hash. A per-book download choice is still open.
+- **App build only.** Passages and AI settings use the on-device app. The hosted service and Python runtime were retired. Hosted-library migration was dropped because the only reader was testing.
+- **Still open.** Controlled timing, memory and battery measurements on the physical phone and MOBI testing.
 
-- **One app, two installs.** The React reader ships in Tauri 2 on Windows and Android instead of a separate React Native reader. Book processing was ported from Python to TypeScript on WebAssembly (MuPDF, OpenCV, ONNX Runtime) and runs on each device; on the 78 test PDFs it reads every board exactly as the Python pipeline did.
-- **Nothing to migrate.** The only reader was testing, so export and import of hosted libraries are dropped.
-- **Sync on home Wi-Fi.** The computer listens while phone sync is on; the phone enters its address and a 12-letter code once (no QR or PeerJS yet). Later change wins per record (a book's progress, one corrected diagram, one diagram's analysis, one saved passage), with deletions kept as tombstones. Conflicting corrections are not yet kept side by side.
-- **Books copy automatically** during sync, checked against their hash, rather than on request. A per-book "Download from device" choice is still open if phone storage needs it.
-- **App build only.** The on-device passage and AI port replaced the remaining Python routes. The hosted service, web installation paths, and Python tooling were removed from the checkout.
-- **Still open:** timing on a physical phone, MOBI testing, QR pairing, and keeping both sides of a conflict.
-
-The plan below records the original design. See the [README](../README.md) for current build and sync instructions.
+The rest of this document records the original proposal. See the [README](../README.md) for current build and sync instructions.
 
 ## The experience
 
@@ -52,7 +50,7 @@ Defer OneDrive or another user-owned destination until there is a need to sync w
 
 ## Preserve existing libraries
 
-Add a versioned export for signed-in hosted users and an importer for existing local libraries. Export study records and compatible learned artwork, with originals available by explicit choice. Preserve old book and diagram identifiers so saved moves stay on the correct page and diagram. Verify a round trip into a fresh desktop install, repeat the import to check for duplicates, and open the migrated library offline. Rehearse on a copy before making any change to the hosted service. Retire hosting only after readers have a verified way to take their library with them. [Current hosting and recovery](hosting.md#saves-and-recovery)
+Add a versioned export for signed-in hosted users and an importer for existing local libraries. Export study records and compatible learned artwork, with originals available by explicit choice. Preserve old book and diagram identifiers so saved moves stay on the correct page and diagram. Verify a round trip into a fresh desktop install, repeat the import to check for duplicates, and open the migrated library offline. Rehearse on a copy before making any change to the hosted service. Retire hosting only after readers have a verified way to take their library with them.
 
 ## Optional AI
 

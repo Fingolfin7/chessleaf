@@ -8,5 +8,6 @@ export default defineConfig({
   worker: { format: "es" },
   // MuPDF and ONNX Runtime find their WebAssembly beside their own scripts.
   optimizeDeps: { exclude: ["mupdf", "onnxruntime-web"] },
-  server: { port: 5174, strictPort: true },
+  // tmp/ holds hundreds of thousands of training files; watching it stalls the dev server.
+  server: { port: 5174, strictPort: true, watch: { ignored: ["**/tmp/**", "**/models/**"] } },
 });

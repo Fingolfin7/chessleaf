@@ -1,33 +1,41 @@
 /// <reference lib="webworker" />
 /**
- * The engine worker: draws pages, reads their diagrams, learns a book's own
- * piece shapes, and cuts movable artwork, away from the reader's thread.
+ * The engine worker: draws pages, reads their diagrams with the board model
+ * and cuts movable artwork, away from the reader's thread.
  */
-import modelUrl from "@scoriiu/fenshot/model/chess-tiles-v2.onnx?url";
-import ortWasmUrl from "../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url";
 import { BookError, encodePng, openBook, renderPage, type OpenBook, type RenderedPage } from "./book";
-import { crop, initCV, type Image8 } from "./cv";
-import { deserializeGlyphs, learnGlyphs, serializeGlyphs, type GlyphSample } from "./glyphs";
-import { loadTileModel } from "./model";
+import { BOARD_SIDE, type BoardModel } from "./boardModel";
+import { connectBoardModel } from "./inferenceClient";
 import type { ArtResult, BoardResult, Request, Responses } from "./protocol";
-import { finishBoards, readPage, recoverArt, type Board, type Labels, type TileClassifier } from "./recognition";
+import type { Board, Labels, PageReading } from "./recognition";
 import { readLayer } from "./text";
 
-const GLYPH_BOARDS = 32;
+const books = new Map<string, OpenBook>();
+type Drawn = { key: string; page: RenderedPage; users: number };
+const drawn: Drawn[] = [];
+let model: BoardModel;
 
-let ready: Promise<TileClassifier> | null = null;
-function engine(): Promise<TileClassifier> {
-  ready ??= (async () => {
-    await initCV();
-    return loadTileModel(modelUrl, ortWasmUrl);
-  })();
-  return ready;
+function trimDrawn() {
+  for (let i = drawn.length - 1; i >= 2; i--)
+    if (!drawn[i].users) drawn.splice(i, 1)[0].page.close();
 }
 
-const books = new Map<string, OpenBook>();
-const samples = new Map<string, GlyphSample[]>();
-/** The last pages drawn, so a picture and its reading share one render. */
-const drawn: { key: string; page: RenderedPage }[] = [];
+/** Heavy page work is serialized. Picture requests bypass this queue. */
+let recognitionQueue: Promise<unknown> = Promise.resolve();
+async function recognise<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  const next = recognitionQueue.then(() => {
+    signal.throwIfAborted();
+    return work();
+  });
+  recognitionQueue = next.catch(() => undefined);
+  return next;
+}
+
+async function recognition() {
+  const { initCV } = await import("./cv");
+  await initCV();
+  return import("./recognition");
+}
 
 function book(bookId: string): OpenBook {
   const found = books.get(bookId);
@@ -35,20 +43,30 @@ function book(bookId: string): OpenBook {
   return found;
 }
 
-function draw(bookId: string, index: number): RenderedPage {
+async function withPage<T>(bookId: string, index: number, use: (page: RenderedPage) => T | Promise<T>): Promise<T> {
   const key = `${bookId}:${index}`;
-  const held = drawn.find((entry) => entry.key === key);
-  if (held) return held.page;
-  const opened = book(bookId);
-  if (!(index >= 0 && index < opened.pageCount)) throw new BookError("Page not found");
-  const page = renderPage(opened, index);
-  drawn.unshift({ key, page });
-  while (drawn.length > 3) drawn.pop()!.page.close();
-  return page;
+  const position = drawn.findIndex((entry) => entry.key === key);
+  let entry: Drawn;
+  if (position >= 0) entry = drawn.splice(position, 1)[0];
+  else {
+    const opened = book(bookId);
+    if (!(index >= 0 && index < opened.pageCount)) throw new BookError("Page not found");
+    entry = { key, page: renderPage(opened, index), users: 0 };
+  }
+  drawn.unshift(entry);
+  entry.users++;
+  trimDrawn();
+  try {
+    return await use(entry.page);
+  } finally {
+    entry.users--;
+    trimDrawn();
+  }
 }
 
-function artOf(rgb: Image8, rect: Board["rect"], labels: Labels): ArtResult {
-  const art = recoverArt(rgb, rect, labels);
+/** The board drawn afresh at its frame, cut along the model's silhouettes. */
+function artOf(page: RenderedPage, rect: Board["rect"], labels: Labels, mask: Uint8Array | null, reader: typeof import("./recognition")): ArtResult {
+  const art = reader.boardArt(page.square(rect, reader.artSquare(rect) * 8), labels, mask);
   return {
     original: encodePng(art.original),
     background: encodePng(art.background),
@@ -71,10 +89,11 @@ function summary(board: Board): BoardResult {
     needsReview: board.needsReview,
     uncertain: board.uncertain,
     ...(board.unread ? { unread: true } : {}),
+    ...(board.kingless ? { kingless: true } : {}),
   };
 }
 
-async function handle(request: Request): Promise<Responses[keyof Responses]> {
+async function handle(request: Request, signal: AbortSignal): Promise<Responses[keyof Responses]> {
   switch (request.type) {
     case "open": {
       const opened = openBook(request.bytes, request.name);
@@ -85,76 +104,83 @@ async function handle(request: Request): Promise<Responses[keyof Responses]> {
     case "close": {
       books.get(request.bookId)?.document.destroy();
       books.delete(request.bookId);
-      samples.delete(request.bookId);
       for (let i = drawn.length - 1; i >= 0; i--) {
         if (drawn[i].key.startsWith(request.bookId + ":")) drawn.splice(i, 1)[0].page.close();
       }
       return null;
     }
-    case "image": {
-      const page = draw(request.bookId, request.index);
-      return { width: page.rgb.width, height: page.rgb.height, image: encodePng(page.rgb) };
-    }
-    case "page": {
-      const model = await engine();
-      const page = draw(request.bookId, request.index);
-      const glyphs = request.glyphs ? deserializeGlyphs(request.glyphs) : null;
-      let reading: Awaited<ReturnType<typeof readPage>> = { candidateCount: 0, boards: [] };
-      let failed = false;
-      try {
-        reading = await readPage(page.rgb, { model, detail: page.detail, stretches: page.stretches });
-      } catch (error) {
-        // A recognition fault must never prevent reading the page itself.
-        console.error("Diagram recognition failed", error);
-        failed = true;
-      }
-      const { boards, unread } = finishBoards(reading, glyphs);
-      if (request.collect) {
-        const kept = samples.get(request.bookId) ?? [];
-        for (const board of [...boards, ...unread]) {
-          if (kept.length < GLYPH_BOARDS && board.meanConfidence >= 0.75) kept.push({ tiles: board.tiles, read: board.read });
-        }
-        samples.set(request.bookId, kept);
-      }
-      const { text, layer } = readLayer(page.page, page.scale);
-      return {
-        width: page.rgb.width,
-        height: page.rgb.height,
-        image: encodePng(page.rgb),
-        candidateCount: reading.candidateCount,
-        boards: [...boards, ...unread].map(summary),
-        art: [
-          ...boards.map((board) => artOf(page.rgb, board.rect, board.labels)),
-          // A clear board that could not be read is shown so it can be set by hand.
-          ...unread.map((board) => {
-            const original = encodePng(crop(page.rgb, ...board.rect));
-            return { original, background: original, sprites: {}, scores: {} };
-          }),
-        ],
-        failed,
-        text,
-        layer,
-        samples: samples.get(request.bookId)?.length ?? 0,
-      };
-    }
-    case "learn": {
-      const kept = samples.get(request.bookId) ?? [];
-      samples.delete(request.bookId);
-      const model = kept.length >= 6 ? learnGlyphs(kept) : {};
-      const changed = Object.values(model).reduce((sum, group) => sum + (group.changed ?? 0), 0);
-      return { model: Object.keys(model).length ? serializeGlyphs(model) : null, boards: kept.length, changed };
-    }
-    case "art": {
-      const page = draw(request.bookId, request.index);
-      return artOf(page.rgb, request.rect, request.rows.join("").split(""));
-    }
+    case "image":
+      return withPage(request.bookId, request.index, (page) => page.picture());
+    case "page":
+      return recognise(signal, async () => {
+        const reader = await recognition();
+        signal.throwIfAborted();
+        return withPage(request.bookId, request.index, async (page) => {
+          let reading: PageReading = { candidateCount: 0, boards: [] };
+          let failed = false;
+          try {
+            reading = await reader.readPage(page.rgb, {
+              model: async (image) => {
+                signal.throwIfAborted();
+                const look = await model(image);
+                signal.throwIfAborted();
+                return look;
+              },
+              draw: page.square,
+              stretches: page.stretches,
+            });
+          } catch (error) {
+            signal.throwIfAborted();
+            console.error("Diagram recognition failed", error);
+            failed = true;
+          }
+          const { boards, unread } = reader.finishBoards(reading, null);
+          const { text, layer } = readLayer(page.page, page.scale);
+          return {
+            width: page.rgb.width,
+            height: page.rgb.height,
+            candidateCount: reading.candidateCount,
+            boards: [...boards, ...unread].map(summary),
+            art: [
+              ...boards.map((board) => artOf(page, board.rect, board.labels, board.mask, reader)),
+              ...unread.map((board) => {
+                const original = encodePng(page.square(board.rect, reader.artSquare(board.rect) * 8));
+                return { original, background: original, sprites: {}, scores: {} };
+              }),
+            ],
+            failed,
+            text,
+            layer,
+          };
+        });
+      });
+    case "art":
+      return recognise(signal, async () => {
+        const reader = await recognition();
+        return withPage(request.bookId, request.index, async (page) => {
+          const { mask } = await model(page.square(request.rect, BOARD_SIDE));
+          return artOf(page, request.rect, request.rows.join("").split(""), mask, reader);
+        });
+      });
   }
 }
 
-self.onmessage = async (event: MessageEvent<{ id: number; request: Request }>) => {
+const requests = new Map<number, AbortController>();
+self.onmessage = async (event: MessageEvent<{ id: number; request: Request } | { cancel: number } | { inference: MessagePort }>) => {
+  if ("inference" in event.data) {
+    model = connectBoardModel(event.data.inference);
+    return;
+  }
+  if ("cancel" in event.data) {
+    requests.get(event.data.cancel)?.abort();
+    return;
+  }
   const { id, request } = event.data;
+  const controller = new AbortController();
+  requests.set(id, controller);
   try {
-    const result = await handle(request);
+    const result = await handle(request, controller.signal);
+    controller.signal.throwIfAborted();
     // Several pictures can share one buffer; each buffer is transferred once.
     const transfer = new Set<Transferable>();
     const collect = (value: unknown) => {
@@ -164,8 +190,11 @@ self.onmessage = async (event: MessageEvent<{ id: number; request: Request }>) =
     collect(result);
     self.postMessage({ id, result }, { transfer: [...transfer] });
   } catch (error) {
+    if (controller.signal.aborted) return;
     const message = error instanceof BookError ? error.message : `The engine failed: ${(error as Error)?.message ?? error}`;
     self.postMessage({ id, error: message, known: error instanceof BookError });
+  } finally {
+    requests.delete(id);
   }
 };
 // Messages sent before this point were dropped; the reader waits for this.

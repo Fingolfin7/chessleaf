@@ -42,7 +42,7 @@ import {
   usePinnedRect,
 } from "./StudyPanel";
 import type { ReaderPage as Page } from "./readerPage";
-import { localPagePicture, startLocalLibrary } from "./local";
+import { localPagePicture, localReadAhead, startLocalLibrary } from "./local";
 import { LIBRARY_CHANGED } from "./LibrarySync";
 import { applyTheme } from "./theme";
 
@@ -56,37 +56,57 @@ type ParsedLine = InterpretedLine & {
   /** Moves already on the board when a pasted line was read. */
   lead?: { rootFen: string; moves: PathMove[] };
 };
-/** The page picture's address once it is known. */
-function usePagePicture(bookId: string | undefined, index: number) {
-  const [url, setUrl] = useState<string | undefined>();
+/** Paint the printed page even when its diagrams are still being read. */
+function usePagePicture(book: Book | null, index: number) {
+  const id = book?.id;
+  const key = id ? `${id}:${index}` : "";
+  const warm = useRef(new Map<string, HTMLImageElement>());
+  const [picture, setPicture] = useState<{ key: string; url: string }>();
+  const current = warm.current.get(key)?.src ?? (picture?.key === key ? picture.url : undefined);
+
   useEffect(() => {
-    setUrl(undefined);
-    if (!bookId) return;
-    let current = true;
-    localPagePicture(bookId, index)
-      .then((value) => current && setUrl(value))
-      .catch(() => {
-        /* The page record reports a page that cannot be drawn. */
-      });
+    if (!id) return;
+    const controller = new AbortController();
+    if (!warm.current.has(key)) {
+      localPagePicture(id, index, controller.signal)
+        .then((url) => {
+          if (!controller.signal.aborted) setPicture({ key, url });
+        })
+        .catch(() => {
+          // The page request reports pictures that cannot be drawn.
+        });
+    }
+    return () => controller.abort();
+  }, [id, index, key]);
+
+  useEffect(() => {
+    if (!id || !current) return;
+    const controller = new AbortController();
+    for (const savedKey of warm.current.keys()) {
+      if (![index - 1, index, index + 1].some((n) => savedKey === `${id}:${n}`)) warm.current.delete(savedKey);
+    }
+    const timer = setTimeout(async () => {
+      const next = index + 1;
+      const nextKey = `${id}:${next}`;
+      if (document.hidden || next >= (book?.pageCount ?? 0) || warm.current.has(nextKey)) return;
+      try {
+        const url = await localPagePicture(id, next, controller.signal);
+        controller.signal.throwIfAborted();
+        const image = new Image();
+        image.decoding = "async";
+        image.src = url;
+        await image.decode();
+        if (!controller.signal.aborted) warm.current.set(nextKey, image);
+      } catch {
+        // Preloading is optional.
+      }
+    }, 200);
     return () => {
-      current = false;
+      clearTimeout(timer);
+      controller.abort();
     };
-  }, [bookId, index]);
-  return url;
-}
-/** Neighbouring pages fetched ahead, kept briefly so a turn shows at once. */
-const PREFETCH_LIFETIME = 60_000;
-type Prefetched = { at: number; page: Promise<Page> };
-function preloadImage(url: string | Promise<string>) {
-  void Promise.resolve(url)
-    .then((src) => {
-      const image = new Image();
-      image.decoding = "async";
-      image.src = src;
-    })
-    .catch(() => {
-      /* Only a head start; the page itself reports problems. */
-    });
+  }, [id, index, current, book?.pageCount]);
+  return current;
 }
 /** A page's shape ("width/height"), for the stylesheet to fit it to the window. */
 function pageSize(shape: string) {
@@ -134,7 +154,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 function App() {
   const [book, setBook] = useState<Book | null>(null),
-    [page, setPage] = useState<Page | null>(null),
+    [loadedPage, setPage] = useState<(Page & { key: string }) | null>(null),
     [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(true),
     [error, setError] = useState(""),
@@ -155,7 +175,9 @@ function App() {
   const [sourceStartFen, setSourceStartFen] = useState(""),
     [extractRequest, setExtractRequest] = useState(0),
     [passageVersion, setPassageVersion] = useState(0);
-  const picture = usePagePicture(book?.id, index);
+  const readingKey = book ? `${book.id}:${index}` : "";
+  const page = loadedPage?.key === readingKey ? loadedPage : null;
+  const picture = usePagePicture(book, index);
   const dock = useDock(),
     [slot, setSlot] = useState<HTMLElement | null>(null),
     pinnedRect = usePinnedRect(expanded ? slot : null);
@@ -193,7 +215,6 @@ function App() {
     fileSeq = useRef(0),
     parseSeq = useRef(0),
     contextRef = useRef(""),
-    prefetched = useRef(new Map<string, Prefetched>()),
     pageAspect = useRef("");
   const [fit, setFit] = useState<PageFit>(() => {
     try {
@@ -383,50 +404,24 @@ function App() {
     setNotice("");
     setEditing(null);
     handles.current = {};
-    const queued = analysisSaves.merge(book.id, index, {});
-    const key = `${book.id}:${index}`,
-      ahead = prefetched.current.get(key);
-    prefetched.current.delete(key);
-    Promise.all([
-      ahead && Date.now() - ahead.at < PREFETCH_LIFETIME
-        ? ahead.page
-        : request<Page>(`/api/books/${book.id}/pages/${index}`, {
-            signal: controller.signal,
-          }),
-      request<{ analysis: SavedAnalysis }>(
-        `/api/books/${book.id}/analysis?page=${index}`,
-        { signal: controller.signal },
-      )
-        .then((result) => result.analysis ?? {})
-        .catch((): SavedAnalysis => ({})),
-    ])
-      .then(([p, stored]) => {
+    request<Page & { analysis?: SavedAnalysis }>(
+      `/api/books/${book.id}/pages/${index}?analysis`,
+      { signal: controller.signal },
+    )
+      .then(({ analysis: stored = {}, ...next }) => {
         if (controller.signal.aborted) return;
-        const initial = { ...stored };
-        for (const [id, trees] of Object.entries(queued))
-          initial[id] = { ...initial[id], ...trees };
-        setAnalysis(analysisSaves.merge(book.id, index, initial));
-        pageAspect.current = `${p.width}/${p.height}`;
-        setPage(p);
-        void request(`/api/books/${book.id}/progress`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ page: index }),
-        }).catch(() => {
-          if (!controller.signal.aborted)
-            setNotice(
-              "Could not save your reading place. Reopen this page to try again.",
-            );
-        });
+        setAnalysis(analysisSaves.merge(book.id, index, stored));
+        pageAspect.current = `${next.width}/${next.height}`;
+        setPage({ ...next, key: readingKey });
       })
       .catch((e) => {
-        if (e.name !== "AbortError") setError(e.message);
+        if (!controller.signal.aborted && e.name !== "AbortError") setError(e.message);
       })
       .finally(() => {
         if (!controller.signal.aborted) setBusy(false);
       });
     return () => controller.abort();
-  }, [book, index]);
+  }, [book, index, readingKey]);
   useEffect(() => {
     if (!book) return;
     const controller = new AbortController();
@@ -444,65 +439,26 @@ function App() {
       });
     return () => controller.abort();
   }, [book, index]);
+  const pageReady = Boolean(page);
   useEffect(() => {
-    if (!book || !page || !page.boards.length) return;
-    let stopped = false;
-    // A book opened for the first time is sampled in the background: for its
-    // piece artwork, and to learn which of its piece shapes are White's.
-    const timer = setInterval(async () => {
-      try {
-        const status = await request<{
-          missing: string[];
-          scanning: boolean;
-          glyphs: number;
-        }>(`/api/books/${book.id}/artwork`);
-        if (stopped || status.scanning) return;
-        clearInterval(timer);
-        const pieces = Math.min(
-          12,
-          ...page.boards.map((d) => Object.keys(d.sprites).length),
-        );
-        const reread = status.glyphs !== (page.glyphs ?? 0);
-        if (pieces >= 12 && !reread) return;
-        const fresh = await request<Page>(
-          `/api/books/${book.id}/pages/${index}`,
-        );
-        if (stopped) return;
-        let corrected = 0;
-        setPage((previous) =>
-          previous
-            ? {
-                ...previous,
-                glyphs: fresh.glyphs,
-                boards: previous.boards.map((d) => {
-                  const other = fresh.boards.find((item) => item.id === d.id);
-                  if (!other) return d;
-                  // A diagram whose pieces were read differently starts over;
-                  // otherwise only artwork changes and exploring continues.
-                  if (reread && other.fen !== d.fen) {
-                    corrected++;
-                    return other;
-                  }
-                  return { ...d, sprites: other.sprites };
-                }),
-              }
-            : previous,
-        );
-        if (corrected)
-          setNotice(
-            corrected === 1
-              ? "A diagram on this page was read again from this book’s own piece shapes."
-              : `${corrected} diagrams on this page were read again from this book’s own piece shapes.`,
-          );
-      } catch {
-        clearInterval(timer);
-      }
-    }, 3000);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [book?.id, index, !!page]);
+    if (!book || !pageReady || index + 1 >= book.pageCount) return;
+    const afterPause = setTimeout(() => {
+      if (!document.hidden) void localReadAhead(book.id, index + 1);
+    }, 1400);
+    return () => clearTimeout(afterPause);
+  }, [book, index, pageReady]);
+  useEffect(() => {
+    if (!book || !picture) return;
+    let current = true;
+    void request(`/api/books/${book.id}/progress`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ page: index }),
+    }).catch(() => {
+      if (current) setNotice("Could not save your reading place. Reopen this page to try again.");
+    });
+    return () => { current = false; };
+  }, [book, index, picture]);
   useEffect(() => {
     // The page stays readable beside a pinned board; Escape puts it back.
     if (!expanded) return;
@@ -533,39 +489,6 @@ function App() {
         .querySelector(".notation-panel")
         ?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }, [lineOpen]);
-  useEffect(() => {
-    if (!book) return;
-    // The printed page is drawn quickly; show it while its diagrams are read.
-    preloadImage(localPagePicture(book.id, index));
-  }, [book, index]);
-  useEffect(() => {
-    if (!book || !page) return;
-    // Read the neighbouring pages once the reader pauses on this one, so
-    // turning forward or back shows the page and its diagrams at once.
-    const timer = setTimeout(() => {
-      const now = Date.now();
-      for (const [key, entry] of prefetched.current)
-        if (now - entry.at >= PREFETCH_LIFETIME) prefetched.current.delete(key);
-      for (const neighbour of [index + 1, index - 1]) {
-        if (neighbour < 0 || neighbour >= book.pageCount) continue;
-        const key = `${book.id}:${neighbour}`;
-        if (prefetched.current.has(key)) continue;
-        preloadImage(localPagePicture(book.id, neighbour));
-        const ahead = request<Page>(`/api/books/${book.id}/pages/${neighbour}`);
-        ahead
-          .then((p) => {
-            for (const d of p.boards) {
-              preloadImage(d.originalUrl);
-              if (d.backgroundUrl !== d.originalUrl)
-                preloadImage(d.backgroundUrl);
-            }
-          })
-          .catch(() => prefetched.current.delete(key));
-        prefetched.current.set(key, { at: now, page: ahead });
-      }
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [book, page, index]);
   async function importBook(file?: File) {
     if (!file) return;
     const seq = ++fileSeq.current;
@@ -1221,7 +1144,7 @@ function App() {
             {book ? "Opening the book…" : "Opening your reading desk…"}
           </div>
         )}
-        {book && !page && busy && (
+        {book && !page && (picture || busy) && (
           <div className="page-desk">
             <div
               className="book-page is-loading"
@@ -1235,10 +1158,12 @@ function App() {
                 alt={`Page ${index + 1} of ${book.title}`}
                 draggable={false}
               />
-              <div className="page-hint" role="status">
-                <span className="live-dot" />
-                Reading the diagrams on this page…
-              </div>
+              {busy && (
+                <div className="page-hint" role="status">
+                  <span className="live-dot" />
+                  Reading the diagrams on this page…
+                </div>
+              )}
             </div>
           </div>
         )}

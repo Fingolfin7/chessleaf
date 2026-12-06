@@ -24,10 +24,11 @@ const queues = new Map<string, Promise<unknown>>();
 function serially<T>(path: string, step: () => Promise<T>): Promise<T> {
   const previous = queues.get(path) ?? Promise.resolve();
   const next = previous.then(step, step);
-  queues.set(
-    path,
-    next.catch(() => undefined),
-  );
+  queues.set(path, next);
+  const cleanup = () => {
+    if (queues.get(path) === next) queues.delete(path);
+  };
+  void next.then(cleanup, cleanup);
   return next;
 }
 

@@ -1,6 +1,6 @@
 # Chessleaf visual direction
 
-The page is the workspace. The one memorable interaction is moving its original printed pieces.
+The page is the workspace. The one memorable interaction is moving its original printed pieces. Show the printed page as soon as it is ready, keep header navigation available during recognition, and add playable diagrams when their positions and artwork are ready.
 
 Palette: mist #edf1f3 (desk), white #ffffff (paper), ink #24363f (text), teal #285e60 (actions), slate #637780 (secondary), lilac #e9e5f2 (selection). Type: Georgia for the small bookish wordmark; Segoe UI/system sans for the reader controls. The book keeps its own typography.
 

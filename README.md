@@ -7,11 +7,15 @@ Chessleaf is a chess-book reader for Windows and Android. Import a PDF, scanned 
 
 [Watch the full Windows walkthrough (MP4)](docs/chessleaf-windows-walkthrough.mp4). The demo uses two diagram excerpts from Jeremy Silman's *How to Reassess Your Chess*.
 
-Books, reading progress, diagram corrections, saved analysis, and linked passages live on the device. Reading and Stockfish work offline.
+Books, reading progress, diagram corrections, saved analysis, and linked passages live on the device. Reading, diagram recognition, and Stockfish work offline. The printed page can appear while its diagrams are being read. Chessleaf caches finished readings and reads one page ahead during a pause.
 
 ## Build the apps
 
-On Windows, install Node.js 22 or later, Rust 1.94 or later with the MSVC toolchain, Visual Studio Build Tools with **Desktop development with C++**, and WebView2. Run the following in PowerShell from the repository root.
+On Windows, install Node.js 22 or later, Rust 1.94 or later with the MSVC toolchain, Visual Studio Build Tools with **Desktop development with C++**, and WebView2.
+
+The 36.2 MB compact board model the apps bundle is committed at `models/piecenet-compact.onnx`. To reproduce it from the full v4 checkpoint and synthetic training cache, follow the [model export and quantization steps](HANDOFF.md#model-and-validation). Android uses native ONNX Runtime when supported by the installed WebView. Windows, browser development and the Android fallback use WebAssembly.
+
+Run the following in PowerShell from the repository root.
 
 ```powershell
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
@@ -21,22 +25,25 @@ npm run app
 
 Use `npm run app:build` to create the Windows NSIS installer. The build writes it under `src-tauri/target/release/bundle/nsis/`.
 
-For Android, install the Android SDK and NDK 27.1.12297006. Set the Android and Java paths in the same shell to build the APK.
+For Android, install SDK Platform 37, Build-Tools 36.0.0, NDK 27.1.12297006 and a JDK. The arm64 build below targets recent phones such as the Pixel 9.
 
 ```powershell
 $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 $env:NDK_HOME = "$env:ANDROID_HOME\ndk\27.1.12297006"
 $env:JAVA_HOME = "C:\path\to\PyCharm\jbr"  # Use your installed JDK path.
-npm run app:android
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+npm run app:android -- --target aarch64
 ```
 
-The APK is written under `src-tauri/gen/android/app/build/outputs/apk/`.
+The unsigned APK is written to `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk`. Align it with `zipalign -P 16 -f 4`, sign the aligned APK with `apksigner`, and verify it with `apksigner verify` before installing. Use the same signing key as the installed copy for an in-place update with `adb install -r`.
+
+The [handoff](HANDOFF.md#builds-and-checks) lists the latest local installer and signed APK. The old React Native prototype lives in [android-app](android-app/README.md).
 
 ## Sync over Wi-Fi
 
 1. Connect the Windows computer and Android phone to the same Wi-Fi network. Open Chessleaf on both.
 2. On Windows, open **Settings** and enable **Let my phone sync with this computer**. If Windows Firewall prompts you, allow access on private networks.
-3. On Android, open **Settings** and enter the computer address and pairing code shown on Windows. Select **Pair and sync**.
+3. On Android, open **Settings**, choose **Scan the code**, and point the camera at the Windows QR code. To pair manually, enter the computer address and pairing code, then select **Pair and sync**.
 
 Once paired, the phone syncs when Chessleaf opens and when you select **Sync now** while the Windows app is open. Books copy automatically. When both devices change the same reading place, correction, analysis, or passage, the later edit wins.
 

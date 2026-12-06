@@ -18,5 +18,4 @@ export type ReaderPage = {
     warnings?: string[];
   })[];
   warnings?: string[];
-  glyphs?: number;
 };
