@@ -9,6 +9,8 @@ Chessleaf is a chess-book reader for Windows and Android. Import a PDF, scanned 
 
 Books, reading progress, diagram corrections, saved analysis, and linked passages live on the device. Reading, diagram recognition, and Stockfish work offline. The printed page can appear while its diagrams are being read. Chessleaf caches finished readings and reads one page ahead during a pause.
 
+Diagrams are read by PieceNet, a model trained for Chessleaf on synthetic boards drawn with Lichess piece sets and classic chess fonts. Thanks to their artists; the [third-party notices](THIRD_PARTY_NOTICES.md#piece-art-used-to-train-piecenet) credit each set and font with its licence.
+
 ## Build the apps
 
 On Windows, install Node.js 22 or later, Rust 1.94 or later with the MSVC toolchain, Visual Studio Build Tools with **Desktop development with C++**, and WebView2.
