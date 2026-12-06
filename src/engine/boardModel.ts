@@ -3,7 +3,6 @@
  * says where its true grid lies, so a board finder's frame can be corrected
  * before the squares are read.
  */
-import * as ort from "onnxruntime-web/wasm";
 import type { Image8 } from "./cv";
 import type { Labels, Rect, Reading } from "./recognition";
 
@@ -21,6 +20,7 @@ export type BoardModel = (rgb: Image8) => Promise<Look>;
 
 /** Load the model from its bytes or address. */
 export async function loadBoardModel(source: string | Uint8Array, wasm?: string): Promise<BoardModel> {
+  const ort = await import("onnxruntime-web/wasm");
   ort.env.wasm.numThreads = 1;
   if (wasm) ort.env.wasm.wasmPaths = { wasm };
   const session = await ort.InferenceSession.create(source as never, { executionProviders: ["wasm"] });
@@ -30,21 +30,23 @@ export async function loadBoardModel(source: string | Uint8Array, wasm?: string)
     const input = new Float32Array(3 * plane);
     for (let i = 0; i < plane; i++) for (let k = 0; k < 3; k++) input[k * plane + i] = rgb.data[i * 3 + k] / 255;
     const tensor = new ort.Tensor("float32", input, [1, 3, BOARD_SIDE, BOARD_SIDE]);
-    const output = await session.run({ board: tensor });
-    const probs = new Float32Array(output.probs.data as Float32Array);
-    const b = output.box.data as Float32Array;
-    const box: [number, number, number, number] = [b[0], b[1], b[2], b[3]];
-    let mask: Uint8Array | null = null;
-    if (output.mask) {
-      const m = output.mask.data as Float32Array;
-      mask = new Uint8Array(m.length);
-      for (let i = 0; i < m.length; i++) mask[i] = Math.round(m[i] * 255);
-      output.mask.dispose();
+    let output: Awaited<ReturnType<typeof session.run>> | undefined;
+    try {
+      output = await session.run({ board: tensor });
+      const probs = new Float32Array(output.probs.data as Float32Array);
+      const b = output.box.data as Float32Array;
+      const box: Look["box"] = [b[0], b[1], b[2], b[3]];
+      let mask: Uint8Array | null = null;
+      if (output.mask) {
+        const m = output.mask.data as Float32Array;
+        mask = new Uint8Array(m.length);
+        for (let i = 0; i < m.length; i++) mask[i] = Math.round(m[i] * 255);
+      }
+      return { probs, box, mask };
+    } finally {
+      tensor.dispose();
+      if (output) for (const value of Object.values(output)) value.dispose();
     }
-    tensor.dispose();
-    output.probs.dispose();
-    output.box.dispose();
-    return { probs, box, mask };
   };
 }
 

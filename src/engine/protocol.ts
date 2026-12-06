@@ -30,8 +30,6 @@ export type ArtResult = {
 export type PageResult = {
   width: number;
   height: number;
-  /** The printed page as PNG. */
-  image: Uint8Array;
   candidateCount: number;
   boards: BoardResult[];
   /** Artwork for each of ``boards`` in order; an unread board has only its original. */
@@ -40,16 +38,13 @@ export type PageResult = {
   failed: boolean;
   text: string;
   layer: TextLayer;
-  /** Diagrams kept so far for learning this book's glyphs. */
-  samples: number;
 };
 
 export type Request =
   | { type: "open"; bookId: string; bytes: Uint8Array; name: string }
   | { type: "close"; bookId: string }
   | { type: "image"; bookId: string; index: number }
-  | { type: "page"; bookId: string; index: number; glyphs: string | null; collect: boolean }
-  | { type: "learn"; bookId: string }
+  | { type: "page"; bookId: string; index: number }
   | { type: "art"; bookId: string; index: number; rect: Rect; rows: string[] };
 
 export type Responses = {
@@ -57,6 +52,5 @@ export type Responses = {
   close: null;
   image: { width: number; height: number; image: Uint8Array };
   page: PageResult;
-  learn: { model: string | null; boards: number; changed: number };
   art: ArtResult;
 };

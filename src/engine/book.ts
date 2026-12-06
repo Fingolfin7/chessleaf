@@ -5,7 +5,13 @@
  */
 import * as mupdf from "mupdf";
 import type { Image8 } from "./cv";
-import { pageScale, type Rect } from "./recognition";
+import type { Rect } from "./recognition";
+
+/** Render at 144 dpi, but give small-format pages enough pixels to read. */
+export function pageScale(width: number, height: number): number {
+  const longest = Math.max(width, height, 1);
+  return Math.min(2400 / longest, Math.max(2, 1200 / longest));
+}
 
 const f32 = Math.fround;
 /**
@@ -33,10 +39,16 @@ export function openBook(bytes: Uint8Array, fileName: string): OpenBook {
   } catch (error) {
     throw new BookError("Could not read this book. Choose a PDF, EPUB, or unprotected MOBI file.", { cause: error });
   }
-  if (document.needsPassword()) throw new BookError("This book is password protected. Open an unprotected copy.");
+  if (document.needsPassword()) {
+    document.destroy();
+    throw new BookError("This book is password protected. Open an unprotected copy.");
+  }
   if (extension !== "pdf") document.layout(LAYOUT.width, LAYOUT.height, LAYOUT.em);
   const pageCount = document.countPages();
-  if (!(pageCount > 0 && pageCount <= 10000)) throw new BookError("This book has no readable pages or is too large.");
+  if (!(pageCount > 0 && pageCount <= 10000)) {
+    document.destroy();
+    throw new BookError("This book has no readable pages or is too large.");
+  }
   const stem = fileName.replace(/\.[^.]+$/, "").replace(/[_-]/g, " ");
   const title = (document.getMetaData("info:Title") ?? "").trim() || stem;
   return { document, pageCount, title, format: extension.toUpperCase() };
@@ -68,6 +80,7 @@ function copyPixels(pixmap: mupdf.Pixmap): Image8 {
 export type RenderedPage = {
   index: number;
   rgb: Image8;
+  picture: () => { width: number; height: number; image: Uint8Array };
   scale: number;
   /** The page's bounds in points. */
   bounds: Rect;
@@ -91,8 +104,8 @@ export function renderPage(book: OpenBook, index: number, tile = 64): RenderedPa
   const scale = pageScale(bounds[2] - bounds[0], bounds[3] - bounds[1]);
   const list = page.toDisplayList(true);
   const pixmap = list.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, false);
-  const rgb = copyPixels(pixmap);
-  pixmap.destroy();
+  let rgb: Image8 | undefined;
+  let stretches: number[] | undefined;
   const listBounds = list.getBounds();
   const detail = (rect: Rect): Image8 | null => {
     const [x, y, w, h] = rect;
@@ -138,14 +151,16 @@ export function renderPage(book: OpenBook, index: number, tile = 64): RenderedPa
   };
   return {
     index,
-    rgb,
+    get rgb() { return rgb ??= copyPixels(pixmap); },
+    picture: () => ({ width: pixmap.getWidth(), height: pixmap.getHeight(), image: pixmap.asPNG() }),
     scale,
     bounds,
     detail,
     square,
-    stretches: stretchesOf(page),
+    get stretches() { return stretches ??= stretchesOf(page); },
     page,
     close: () => {
+      pixmap.destroy();
       list.destroy();
       page.destroy();
     },
@@ -191,7 +206,7 @@ export function encodePng(image: Image8): Uint8Array {
       pixels.set(out, y * stride);
     } else pixels.set(line, y * stride);
   }
-  const png = new Uint8Array(pixmap.asPNG());
+  const png = pixmap.asPNG();
   pixmap.destroy();
   return png;
 }

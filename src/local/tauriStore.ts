@@ -1,13 +1,13 @@
 /** The installed app's library: files in the app's own data folder. */
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { appDataDir, join } from "@tauri-apps/api/path";
+import { appDataDir } from "@tauri-apps/api/path";
 import { BaseDirectory, exists, mkdir, readDir, readFile, remove, rename, writeFile } from "@tauri-apps/plugin-fs";
 import type { Store } from "./store";
 
 const base = { baseDir: BaseDirectory.AppData };
 
 export class TauriStore implements Store {
-  private root: string | null = null;
+  private root?: Promise<string>;
   private made = new Set<string>();
 
   private async folderFor(path: string) {
@@ -62,7 +62,8 @@ export class TauriStore implements Store {
   }
 
   async url(path: string) {
-    this.root ??= await appDataDir();
-    return convertFileSrc(await join(this.root, ...path.split("/")));
+    const root = await (this.root ??= appDataDir());
+    const separator = root.includes("\\") ? "\\" : "/";
+    return convertFileSrc(root.replace(/[\\/]+$/, "") + separator + path.split("/").join(separator));
   }
 }

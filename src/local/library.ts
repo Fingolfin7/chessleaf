@@ -19,14 +19,9 @@ export class ApiError extends Error {
 
 const MAX_BOOK = 300 * 1024 * 1024;
 const FORMATS = new Set(["pdf", "epub", "mobi"]);
-const PIECES = ["w", "b"].flatMap((colour) => [..."KQRBNP"].map((piece) => colour + piece));
-/** Diagrams sampled before deciding how a book prints White and Black. */
-const GLYPH_BOARDS = 32;
-/** Pages read in the background to learn a book's artwork and glyphs. */
-const SCAN_LIMIT = 80;
-const GLYPH_VERSION = 2;
 /** How pieces are cut from a diagram; a change re-reads pages and relearns the book's pieces. */
 const ART_VERSION = 8;
+const RECOGNITION_FAILED = "Diagrams could not be read on this page. You can still read the page.";
 
 export type BookRecord = {
   id: string;
@@ -39,7 +34,7 @@ export type BookRecord = {
 };
 export type LibraryBook = Omit<BookRecord, "source">;
 
-type Sprites = { pieces: Record<string, { file: string; score: number }>; scanned: boolean; art?: number };
+type Sprites = { pieces: Record<string, { file: string; score: number }>; art?: number };
 type Scored = { sprites: Record<string, string>; scores: Record<string, number> };
 type Correction = { rows?: string[]; orientation?: "white" | "black"; turn?: "w" | "b"; art?: { backgroundUrl: string; sprites: Record<string, string>; scores?: Record<string, number> }; updated?: number };
 export type PageBoard = BoardResult & {
@@ -63,7 +58,6 @@ export type PageRecord = {
   text: string;
   hasText: boolean;
   textLayer: TextLayer["kind"];
-  glyphs: number;
 };
 
 const ID = /^[a-f0-9]{20}$/;
@@ -78,7 +72,7 @@ async function sha256(bytes: Uint8Array): Promise<string> {
 const now = () => Date.now() / 1000;
 /** A whole cutout from a square at least this light (about 190 of 255) is kept as it is. */
 const TRUSTED_CUTOUT = WHOLE_CUTOUT + (1 - WHOLE_CUTOUT) * 0.75;
-const emptyPool = (): Sprites => ({ pieces: {}, scanned: false, art: ART_VERSION });
+const emptyPool = (): Sprites => ({ pieces: {}, art: ART_VERSION });
 
 /**
  * Each piece's picture for a diagram: its own cutout when that is whole and
@@ -100,14 +94,11 @@ export function chooseSprites(own: Scored, others: Scored[]): Scored {
   }
   return { sprites, scores };
 }
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class LocalLibrary {
   private open = new Map<string, Promise<void>>();
   private locks = new Map<string, Promise<unknown>>();
-  private scans = new Map<string, Promise<void>>();
-  private readers = 0;
-  private readerSeen = 0;
+  private ahead?: { bookId: string; index: number; controller: AbortController };
 
   constructor(
     private readonly store: Store,
@@ -126,31 +117,12 @@ export class LocalLibrary {
   private serially<T>(key: string, step: () => Promise<T>): Promise<T> {
     const previous = this.locks.get(key) ?? Promise.resolve();
     const next = previous.then(step, step);
-    this.locks.set(
-      key,
-      next.catch(() => undefined),
-    );
+    this.locks.set(key, next);
+    const cleanup = () => {
+      if (this.locks.get(key) === next) this.locks.delete(key);
+    };
+    void next.then(cleanup, cleanup);
     return next;
-  }
-
-  /** Mark work the reader is waiting on; background reading steps aside. */
-  async reading<T>(work: () => Promise<T>): Promise<T> {
-    this.readers++;
-    this.readerSeen = performance.now();
-    try {
-      return await work();
-    } finally {
-      this.readers--;
-      this.readerSeen = performance.now();
-    }
-  }
-
-  private async yieldToReader(limit = 30_000) {
-    const end = performance.now() + limit;
-    while (performance.now() < end) {
-      if (this.readers === 0 && performance.now() - this.readerSeen >= 1500) return;
-      await sleep(100);
-    }
   }
 
   async record(bookId: string): Promise<BookRecord> {
@@ -202,7 +174,6 @@ export class LocalLibrary {
       opened: now(),
     };
     await writeJson(this.store, `${this.dir(id)}/book.json`, record);
-    void this.scanArtwork(id);
     return this.publicRecord(record);
   }
 
@@ -229,18 +200,19 @@ export class LocalLibrary {
   }
 
   async bookMetadata(bookId: string): Promise<LibraryBook> {
-    await this.record(bookId);
-    const record = await updateJson<BookRecord>(this.store, `${this.dir(bookId)}/book.json`, {} as BookRecord, (data) => ({ ...data, opened: now() }));
-    void this.scanArtwork(bookId);
+    const existing = await this.record(bookId);
+    const record = await updateJson<BookRecord>(this.store, `${this.dir(bookId)}/book.json`, existing, (data) => ({ ...data, opened: now() }));
     return this.publicRecord(record);
   }
 
   async saveProgress(bookId: string, page: number) {
-    const record = await this.record(bookId);
-    if (!Number.isInteger(page) || page < 0 || page >= record.pageCount) throw new ApiError(400, "Page not found");
-    const progress = { page, updated: now() };
-    await writeJson(this.store, `${this.dir(bookId)}/progress.json`, progress);
-    return progress;
+    return this.serially(`${bookId}:progress`, async () => {
+      const record = await this.record(bookId);
+      if (!Number.isInteger(page) || page < 0 || page >= record.pageCount) throw new ApiError(400, "Page not found");
+      const progress = { page, updated: now() };
+      await writeJson(this.store, `${this.dir(bookId)}/progress.json`, progress);
+      return progress;
+    });
   }
 
   private async bookArtwork(bookId: string): Promise<Sprites> {
@@ -264,138 +236,79 @@ export class LocalLibrary {
     });
   }
 
-  /** What the book has taught about its own printing, and which lesson this is. */
-  private async bookGlyphs(bookId: string): Promise<[number, string | null]> {
-    const info = await readJson<{ generation?: number }>(this.store, `${this.dir(bookId)}/glyphs.json`, {});
-    const generation = info.generation ?? 0;
-    if (!generation) return [0, null];
-    const model = await this.store.read(`${this.dir(bookId)}/glyphs-model.json`);
-    return model ? [generation, new TextDecoder().decode(model)] : [0, null];
-  }
-
-  async artworkStatus(bookId: string) {
-    await this.record(bookId);
-    const pool = await this.bookArtwork(bookId);
-    const found = PIECES.filter((key) => key in (pool.pieces ?? {}));
-    return {
-      pieces: found,
-      missing: PIECES.filter((key) => !found.includes(key)),
-      scanning: this.scans.has(bookId),
-      glyphs: (await this.bookGlyphs(bookId))[0],
-    };
-  }
-
-  /** Read pages in the background to learn how this book prints its pieces. */
-  scanArtwork(bookId: string): Promise<void> {
-    const running = this.scans.get(bookId);
-    if (running) return running;
-    const dir = this.dir(bookId);
-    const work = (async () => {
-      const pool = await this.bookArtwork(bookId);
-      const info = await readJson<{ learner?: number; generation?: number; last?: number }>(this.store, `${dir}/glyphs.json`, {});
-      const learned = info.learner === GLYPH_VERSION;
-      const complete = async () => {
-        const pieces = (await this.bookArtwork(bookId)).pieces ?? {};
-        return PIECES.every((key) => key in pieces);
-      };
-      if (learned && (pool.scanned || PIECES.every((key) => key in (pool.pieces ?? {})))) return;
-      const count = (await this.record(bookId)).pageCount;
-      // Spread samples across the whole book rather than its front matter.
-      const order = [...new Set(Array.from({ length: Math.min(SCAN_LIMIT, count) }, (_, step) => Math.floor((((step + 1) * 0.6180339887) % 1) * count)))];
-      const sampled: number[] = [];
-      let samples = 0;
-      for (const index of order) {
-        sampled.push(index);
-        await this.yieldToReader();
-        try {
-          samples = await this.processPage(bookId, index, !learned).then((page) => page.samples ?? samples);
-        } catch (error) {
-          if (error instanceof ApiError) continue;
-          throw error;
-        }
-        if ((await complete()) && (learned || samples >= GLYPH_BOARDS)) break;
-      }
-      if (!learned) {
-        const result = await this.engine.call({ type: "learn", bookId });
-        const before = await readJson<{ generation?: number; last?: number }>(this.store, `${dir}/glyphs.json`, {});
-        let last = Math.max(before.generation ?? 0, before.last ?? 0);
-        let generation = 0;
-        if (result.model) {
-          generation = last = last + 1;
-          await this.store.write(`${dir}/glyphs-model.json`, new TextEncoder().encode(result.model));
-        }
-        await writeJson(this.store, `${dir}/glyphs.json`, { generation, last, learner: GLYPH_VERSION, boards: result.boards, changed: result.changed });
-        if (result.model) {
-          // Cutouts gathered so far may be filed under the wrong side.
-          await writeJson(this.store, `${dir}/sprites.json`, emptyPool());
-          for (const index of sampled) {
-            await this.yieldToReader();
-            try {
-              await this.processPage(bookId, index);
-            } catch (error) {
-              if (!(error instanceof ApiError)) throw error;
-            }
-            if (await complete()) break;
-          }
-        }
-      }
-      await updateJson<Sprites>(this.store, `${dir}/sprites.json`, emptyPool(), (data) => ({ ...(data.art === ART_VERSION ? data : emptyPool()), scanned: true }));
-    })()
-      .catch((error) => console.error(`Artwork scan failed for ${bookId}`, error))
-      .finally(() => this.scans.delete(bookId));
-    this.scans.set(bookId, work);
-    return work;
-  }
-
   /** The printed page alone, drawn without waiting for its diagrams to be read. */
-  async pageImage(bookId: string, index: number): Promise<string> {
-    const record = await this.record(bookId);
-    if (!(index >= 0 && index < record.pageCount)) throw new ApiError(404, "Page not found");
+  async pageImage(bookId: string, index: number, signal?: AbortSignal): Promise<string> {
+    if (!ID.test(bookId) || !Number.isInteger(index) || index < 0 || index >= 10000) throw new ApiError(404, "Page not found");
     const path = `${this.dir(bookId)}/assets/page-${index}.png`;
     if (await this.store.exists(path)) return path;
     return this.serially(`${bookId}:${index}:image`, async () => {
       if (await this.store.exists(path)) return path;
+      signal?.throwIfAborted();
+      const record = await this.record(bookId);
+      if (index >= record.pageCount) throw new ApiError(404, "Page not found");
       await this.ensureOpen(bookId);
       try {
-        const drawn = await this.engine.call({ type: "image", bookId, index });
+        const drawn = await this.engine.call({ type: "image", bookId, index }, [], signal);
         await this.store.write(path, drawn.image);
       } catch (error) {
+        signal?.throwIfAborted();
         throw new ApiError(400, "This page could not be rendered. Try another page or book.");
       }
       return path;
     });
   }
 
+  /** Keep an in-flight read when the reader turns to that page. Other turns take priority. */
+  prioritizePage(bookId: string, index: number) {
+    if (this.ahead && (this.ahead.bookId !== bookId || this.ahead.index !== index)) this.cancelReadAhead();
+  }
+
+  cancelReadAhead() {
+    this.ahead?.controller.abort();
+    this.ahead = undefined;
+  }
+
+  /** Cache one neighbouring page without touching reading history. */
+  async readAhead(bookId: string, index: number) {
+    this.prioritizePage(bookId, index);
+    if (this.ahead) return;
+    const job = { bookId, index, controller: new AbortController() };
+    this.ahead = job;
+    try {
+      await this.processPage(bookId, index, job.controller.signal);
+    } catch (error) {
+      // The foreground request reports a failed read if the reader opens this page.
+      if (!job.controller.signal.aborted) console.debug("Could not read the next page ahead.", error);
+    } finally {
+      if (this.ahead === job) this.ahead = undefined;
+    }
+  }
+
   /** Recognise one page, or return what was recognised before. */
-  async processPage(bookId: string, index: number, collect = false): Promise<PageRecord & { samples?: number }> {
-    const record = await this.record(bookId);
-    if (!(index >= 0 && index < record.pageCount)) throw new ApiError(404, "Page not found");
+  async processPage(bookId: string, index: number, signal?: AbortSignal): Promise<PageRecord> {
+    if (!ID.test(bookId) || !Number.isInteger(index) || index < 0 || index >= 10000) throw new ApiError(404, "Page not found");
     const dir = this.dir(bookId);
     const cachedPath = `${dir}/page-${index}-v${ART_VERSION}.json`;
     return this.serially(`${bookId}:${index}`, async () => {
-      const [generation, model] = await this.bookGlyphs(bookId);
-      if (!collect) {
-        const cached = await readJson<PageRecord | null>(this.store, cachedPath, null);
-        // A page read before the book's glyphs were learned is read again.
-        if (cached && (cached.glyphs ?? 0) === generation) return cached;
-      }
+      signal?.throwIfAborted();
+      const cached = await readJson<PageRecord | null>(this.store, cachedPath, null);
+      if (cached && !cached.warnings.includes(RECOGNITION_FAILED)) return cached;
+      const imageName = `page-${index}.png`;
+      await this.pageImage(bookId, index, signal);
       await this.ensureOpen(bookId);
       let result: PageResult;
       try {
-        result = await this.engine.call({ type: "page", bookId, index, glyphs: model, collect });
+        result = await this.engine.call({ type: "page", bookId, index }, [], signal);
       } catch (error) {
+        signal?.throwIfAborted();
         if (error instanceof EngineError && !error.known) console.error(error);
-        throw new ApiError(400, "This page could not be rendered. Try another page or book.");
+        throw new ApiError(400, "This page could not be read. Try another page or book.");
       }
       const assets = `${dir}/assets`;
-      const imageName = `page-${index}.png`;
-      await this.serially(`${bookId}:${index}:image`, async () => {
-        if (!(await this.store.exists(`${assets}/${imageName}`))) await this.store.write(`${assets}/${imageName}`, result.image);
-      });
       const prefix = this.assetPrefix(bookId);
       const boards: PageBoard[] = [];
       const warnings: string[] = [];
-      if (result.failed) warnings.push("Diagrams could not be read on this page. You can still read the page.");
+      if (result.failed) warnings.push(RECOGNITION_FAILED);
       else {
         const ids = await this.identifyDiagrams(bookId, index, result.boards, result.width, result.height);
         const missed = result.candidateCount - result.boards.length;
@@ -409,7 +322,7 @@ export class LocalLibrary {
           const id = ids[k];
           const art = result.art[k];
           if (board.unread) {
-            const name = `${id}-v${ART_VERSION}${generation ? `g${generation}` : ""}-original.png`;
+            const name = `${id}-v${ART_VERSION}-original.png`;
             await this.store.write(`${assets}/${name}`, art.original);
             boards.push({
               ...board,
@@ -425,7 +338,7 @@ export class LocalLibrary {
             });
             continue;
           }
-          const saved = await this.saveArt(bookId, art, `${id}-v${ART_VERSION}${generation ? `g${generation}` : ""}`);
+          const saved = await this.saveArt(bookId, art, `${id}-v${ART_VERSION}`);
           if (!board.needsReview) confident.push(saved);
           const boardWarnings = board.turnSource === "unknown" ? ["White is assumed to move; change the turn if the book says otherwise."] : [];
           boardWarnings.push("Castling and en passant are not inferred from a diagram. Board orientation assumes White at the bottom.");
@@ -462,19 +375,22 @@ export class LocalLibrary {
         text: result.text,
         hasText: Boolean(result.text.trim()),
         textLayer: result.layer.kind,
-        glyphs: generation,
       };
-      await writeJson(this.store, cachedPath, page);
-      // Cutouts from the reading this one replaces are no longer referenced.
-      const current = new RegExp(`^p${index}-b\\d+-v${ART_VERSION}${generation ? `g${generation}` : ""}-`);
-      const any = new RegExp(`^p${index}-b\\d+-v\\d+(g\\d+)?-`);
-      for (const name of await this.store.list(assets)) {
-        if (any.test(name) && !current.test(name)) await this.store.remove(`${assets}/${name}`);
+      // A transient model failure should be retried on the next visit.
+      if (!result.failed) {
+        await writeJson(this.store, cachedPath, page);
+        // A newly read page has no previous cutouts to clean up.
+        if (await this.store.exists(`${dir}/page-${index}-v7.json`)) {
+          const corrections = await readJson<Record<string, Correction>>(this.store, `${dir}/corrections.json`, {});
+          const used = new Set(Object.values(corrections).flatMap(({ art }) => art ? [art.backgroundUrl, ...Object.values(art.sprites)] : []));
+          const obsolete = new RegExp(`^p${index}-b\\d+-v([1-7])(g\\d+)?-`);
+          for (const name of await this.store.list(assets)) {
+            if (obsolete.test(name) && !used.has(prefix + name) && !used.has(name)) await this.store.remove(`${assets}/${name}`);
+          }
+          await this.store.remove(`${dir}/page-${index}-v7.json`);
+        }
       }
-      for (let version = 1; version < ART_VERSION; version++) {
-        if (await this.store.exists(`${dir}/page-${index}-v${version}.json`)) await this.store.remove(`${dir}/page-${index}-v${version}.json`);
-      }
-      return { ...page, samples: result.samples };
+      return page;
     });
   }
 
@@ -482,13 +398,12 @@ export class LocalLibrary {
     const assets = `${this.dir(bookId)}/assets`;
     const originalUrl = `${prefix}-original.png`;
     const backgroundUrl = `${prefix}-background.png`;
-    await this.store.write(`${assets}/${originalUrl}`, art.original);
-    await this.store.write(`${assets}/${backgroundUrl}`, art.background);
-    const sprites: Record<string, string> = {};
-    for (const [key, png] of Object.entries(art.sprites)) {
-      sprites[key] = `${prefix}-${key}.png`;
-      await this.store.write(`${assets}/${sprites[key]}`, png);
-    }
+    const sprites = Object.fromEntries(Object.keys(art.sprites).map((key) => [key, `${prefix}-${key}.png`]));
+    await Promise.all([
+      this.store.write(`${assets}/${originalUrl}`, art.original),
+      this.store.write(`${assets}/${backgroundUrl}`, art.background),
+      ...Object.entries(art.sprites).map(([key, png]) => this.store.write(`${assets}/${sprites[key]}`, png)),
+    ]);
     return { originalUrl, backgroundUrl, sprites, scores: art.scores };
   }
 
@@ -523,8 +438,8 @@ export class LocalLibrary {
   }
 
   /** A recognised page with everything remembered about the book applied. */
-  async pageView(bookId: string, index: number): Promise<PageRecord> {
-    const { samples: _, ...processed } = await this.processPage(bookId, index);
+  async pageView(bookId: string, index: number, signal?: AbortSignal): Promise<PageRecord> {
+    const processed = await this.processPage(bookId, index, signal);
     const page = structuredClone(processed) as PageRecord;
     const prefix = this.assetPrefix(bookId);
     page.imageUrl = `/api/books/${bookId}/pages/${index}/image`;
@@ -648,8 +563,9 @@ export class LocalLibrary {
     return this.corrected(bookId, diagramId);
   }
 
-  async pageAnalysis(bookId: string, index: number) {
-    const placements = Object.fromEntries((await this.pageView(bookId, index)).boards.map((board) => [board.id, board.fen.split(" ")[0]]));
+  async pageAnalysis(bookId: string, index: number, page?: PageRecord) {
+    const placements = Object.fromEntries((page ?? await this.pageView(bookId, index)).boards.map((board) => [board.id, board.fen.split(" ")[0]]));
+    if (!Object.keys(placements).length) return { analysis: {} };
     const stored = await readJson<Record<string, Record<string, { rootFen: string }>>>(this.store, `${this.dir(bookId)}/analysis.json`, {});
     // Analysis of a position that has since been corrected no longer applies.
     const analysis: Record<string, Record<string, unknown>> = {};

@@ -38,12 +38,6 @@ export type TileClassifier = (tiles: Float32Array, count: number) => Promise<Flo
 
 const f32 = Math.fround;
 
-/** Render at 144 dpi, but give small-format pages enough pixels to read. */
-export function pageScale(width: number, height: number): number {
-  const longest = Math.max(width, height, 1);
-  return Math.min(2400 / longest, Math.max(2, 1200 / longest));
-}
-
 const parity = (r: number, c: number) => (r + c) % 2;
 
 /** Find rectangular printed board borders; verify checkerboard alternation. */

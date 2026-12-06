@@ -81,7 +81,7 @@ function bindPosition(fen: string, diagram: PageBoard): string {
 
 export function passageRoutes(library: LocalLibrary, store: Store, options: PassageOptions = {}): Route[] {
   const ai = new AIConnection(store, options);
-  const pageView = (book: string, page: number) => library.reading(() => library.pageView(book, page));
+  const pageView = (book: string, page: number) => library.pageView(book, page);
   const linksFile = (book: string) => pathOf(book, "lines.json");
   let draftWrites: Promise<unknown> = Promise.resolve();
 
@@ -138,12 +138,12 @@ export function passageRoutes(library: LocalLibrary, store: Store, options: Pass
       let images: string[] = [];
       let selected: number[][] = [];
       if (rects.length && text === null) {
-        const layer = await library.reading(() => library.pageText(book, sourcePage));
+        const layer = await library.pageText(book, sourcePage);
         if (layer.kind === "book") printed = wordsIn(layer.words, rects);
       }
       if (rects.length) {
         try {
-          const crop = await cropSelection(async () => store.read(await library.reading(() => library.pageImage(book, sourcePage))),
+          const crop = await cropSelection(async () => store.read(await library.pageImage(book, sourcePage)),
             rects, width, height, text === null && !modelReady && !printed.trim(), options.cropImages);
           images = crop.images;
           selected = crop.rects.map(([x, y, w, h]) => [Math.round(x * width), Math.round(y * height), Math.round(w * width), Math.round(h * height)]);
