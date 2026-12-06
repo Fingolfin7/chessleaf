@@ -11,6 +11,8 @@ Books, reading progress, diagram corrections, saved analysis, and linked passage
 
 Diagrams are read by PieceNet, a model trained for Chessleaf on synthetic boards drawn with Lichess piece sets and classic chess fonts. Thanks to their artists; the [third-party notices](THIRD_PARTY_NOTICES.md#piece-art-used-to-train-piecenet) credit each set and font with its licence.
 
+For the story behind Chessleaf and PieceNet, read [Chessleaf: Making Chess Book Diagrams Playable](https://lichess.org/@/Fingolfin7/blog/chessleaf-making-chess-book-diagrams-playable/aU2Vca7k) on Lichess.
+
 ## Build the apps
 
 On Windows, install Node.js 22 or later, Rust 1.94 or later with the MSVC toolchain, Visual Studio Build Tools with **Desktop development with C++**, and WebView2.
