@@ -350,10 +350,11 @@ The Windows and Android Tauri builds use the compact PieceNet model on `piece-mo
 
 ### Builds and checks
 
-| Build | Latest local artifact |
+| Build | Published in GitHub release `v0.2.0` |
 | --- | --- |
-| Windows x64 NSIS installer | `src-tauri/target/release/bundle/nsis/Chessleaf_0.1.0_x64-setup.exe` |
-| Signed Android arm64 APK | `dist-app/Chessleaf-0.1.0-arm64-native-ahead.apk` |
+| Windows x64 NSIS installer, unsigned | `Chessleaf_0.2.0_x64-setup-unsigned.exe` (local: `src-tauri/target/release/bundle/nsis/Chessleaf_0.2.0_x64-setup.exe`) |
+| Android arm64 APK, debug-key signed, versionCode 2000 | `Chessleaf-0.2.0-arm64.apk` (local: `dist-app/Chessleaf-0.2.0-arm64.apk`) |
 
-- Build and signing instructions are in the [README](README.md#build-the-apps). The APK uses the same local Android debug signing key as the prior build. `adb install -r` preserved the library and confirmed the update in place. The source changes and the compact model are committed on `piece-model`.
-- The latest code passed TypeScript, 41 unit tests and six production reader tests on desktop and a mobile viewport. The packaged Windows smoke test showed two playable diagrams on the existing Colle page. The Android emulator exercised the actual native runtime. Local comparison output is in `tmp/piece-data/e2e-q8.jsonl`, `tmp/opt-reader-benchmark-final.log` and `tmp/opt-native-reader.log`.
+- Build and signing instructions are in the [README](README.md#build-the-apps). The APK is signed with the same local Android debug key as 0.1.0 (certificate SHA-256 `56a4826d…8897`), so it installs over 0.1.0 in place. The release also carries `SHA256SUMS.txt`.
+- The board-model work was merged to `main` through PR #1. A code review of the branch led to these fixes. The diagram-reading hint shows its ellipsis again; it had a stray Windows-1252 byte. Unreadable saved analysis no longer blocks a page's diagrams. Cached readings and cutouts from every older art version are cleaned up, along with the retired glyph files. Hiding the app keeps a read-ahead the reader has already turned to. A page's MuPDF render is freed once recognition has copied its pixels. A crashed engine worker is restarted, and books are opened again in it.
+- Checks on the 0.2.0 code: TypeScript, 41 unit tests, the board and engine browser suite (21; the first test in each cold worker timed out once and passed on rerun), and the reader suite against a production build (`vite preview`), including the scanned Dvoretsky test on desktop and Pixel viewports. Against the dev server, the reader suite's OPFS test still times out waiting 5 seconds for "Choose a book" on a cold start; this is the known dev-mode slowness, not a regression. The packaged Windows 0.2.0 app read Colle pages 11, 54, 122 and 127 (3, 1, 1 and 1 boards, mean confidence 0.97, no errors) in 2.7 to 9.8 seconds cold. The 0.2.0 APK was not installed on the phone in this session. Earlier comparison output is in `tmp/piece-data/e2e-q8.jsonl`, `tmp/opt-reader-benchmark-final.log` and `tmp/opt-native-reader.log`.
