@@ -402,7 +402,7 @@ Both reads used the new Windows build against the owner's library, on the Dvoret
 ## Release 0.2.1, 2026-12-08
 
 - Version 0.2.1 (Android versionCode 2001) is commit `d831db0` plus the version bump: AI settings first in Settings with browser sign-in (`fa431cc`), cached pages whose pictures are missing read again (`d831db0`), and the leaf launcher icon on Android (`5e70806`). Tag `v0.2.1`; GitHub release `v0.2.1` carries `Chessleaf-0.2.1-arm64.apk` (SHA-256 `2df6c160…4024f0e0`, debug key `56a4826d…8897`), `Chessleaf_0.2.1_x64-setup-unsigned.exe` (`2093828d…28b57866`) and `SHA256SUMS.txt`.
-- Checks before the build: `tsc`, 43 unit tests. The 0.2.1 APK was installed over 0.2.0 on the Pixel 9 over Wi-Fi with `adb install -r`. The installed Windows app in `%LOCALAPPDATA%\Chessleaf` was still 0.2.0 at release time: Tauri's installer closes every `chessleaf.exe`, and a test build from `src-tauri/target/release` was open.
+- Checks before the build: `tsc`, 43 unit tests. The 0.2.1 APK was installed over 0.2.0 on the Pixel 9 over Wi-Fi with `adb install -r`. The installed Windows app in `%LOCALAPPDATA%\Chessleaf` was updated to 0.2.1 afterwards with the release installer (`/S`), with the owner's OK. Tauri's installer closes every running `chessleaf.exe`, including a test build from `src-tauri/target/release`.
 - Open owner decision from the live AI test: when the model returns an alternative first move (Dvoretsky 1-2, "1 Kc6?!") as a second main line, `lineTree` withholds the ambiguous main lines and the reader is shown nothing. Demoting the later line to a sideline with a warning would show the passage.
 
 ## 2026-12-08: study panel and passage linking layout
