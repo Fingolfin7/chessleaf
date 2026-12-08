@@ -98,6 +98,8 @@ export function chooseSprites(own: Scored, others: Scored[]): Scored {
 export class LocalLibrary {
   private open = new Map<string, Promise<void>>();
   private locks = new Map<string, Promise<unknown>>();
+  /** Cached pages whose pictures were found on disk this run. */
+  private artChecked = new Set<string>();
   private ahead?: { bookId: string; index: number; controller: AbortController; wanted: boolean };
 
   constructor(
@@ -299,7 +301,7 @@ export class LocalLibrary {
     return this.serially(`${bookId}:${index}`, async () => {
       signal?.throwIfAborted();
       const cached = await readJson<PageRecord | null>(this.store, cachedPath, null);
-      if (cached && !cached.warnings.includes(RECOGNITION_FAILED)) return cached;
+      if (cached && !cached.warnings.includes(RECOGNITION_FAILED) && (await this.artPresent(bookId, cachedPath, cached))) return cached;
       const imageName = `page-${index}.png`;
       await this.pageImage(bookId, index, signal);
       await this.ensureOpen(bookId);
@@ -409,6 +411,30 @@ export class LocalLibrary {
       }
       return page;
     });
+  }
+
+  /**
+   * Whether every picture a cached page shows is still on disk. An older app
+   * sharing this library (0.1.0 removed every other art version of a page it
+   * read) can leave a reading whose diagrams would draw blank; such a page is
+   * read again. Checked once per page while the app runs.
+   */
+  private async artPresent(bookId: string, cachedPath: string, page: PageRecord): Promise<boolean> {
+    if (this.artChecked.has(cachedPath)) return true;
+    const prefix = this.assetPrefix(bookId);
+    const names = new Set<string>();
+    for (const board of page.boards) {
+      for (const url of [board.originalUrl, board.backgroundUrl, ...Object.values(board.sprites ?? {})]) {
+        if (typeof url === "string" && url.startsWith(prefix)) names.add(url.slice(prefix.length));
+      }
+    }
+    const assets = `${this.dir(bookId)}/assets`;
+    const present = await Promise.all([...names].map((name) => this.store.exists(`${assets}/${name}`)));
+    if (present.every(Boolean)) {
+      this.artChecked.add(cachedPath);
+      return true;
+    }
+    return false;
   }
 
   private async saveArt(bookId: string, art: ArtResult, prefix: string) {
