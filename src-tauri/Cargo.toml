@@ -1,6 +1,6 @@
 [package]
 name = "chessleaf"
-version = "0.2.0"
+version = "0.2.1"
 description = "Play the diagrams in your chess books"
 authors = ["Chessleaf"]
 license = "AGPL-3.0-or-later"
