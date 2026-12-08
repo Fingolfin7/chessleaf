@@ -414,3 +414,8 @@ The owner found the side panel's spacing poor, mostly while linking a passage (b
 - **Board room**: with a passage or line open, a side panel's board shrinks in a short window (`:has(.passage-panel, .notation-panel)`, at least 200px), and the phone sheet's board to 28dvh. Tall windows are unchanged. Docked at the bottom, header, actions and tools now stack beside the board instead of three columns.
 - **Local reading notes** (`src/local/passages`): an unreadable scanned selection now gives one note (no local OCR in the apps; type or paste, or connect a model) instead of four overlapping ones, and the notes no longer mention OCR.
 - Checked with screenshots of the dev build on Dvoretsky page 18 (desktop right and bottom dock, a 1000x720 window, Pixel width), `tsc`, 43 unit tests, the board and engine suite (21) and the reader suite against `vite preview` (6, desktop and Pixel; against the cold dev server it times out as before). Not yet in an installed app or a release.
+
+## Release 0.2.2, 2026-12-08
+
+- Version 0.2.2 (Android versionCode 2002) is the study panel redesign (`adccb2c`) plus the version bump. Tag `v0.2.2`; GitHub release `v0.2.2` carries `Chessleaf-0.2.2-arm64.apk` (SHA-256 `3500c379…`, debug key `56a4826d…8897`), `Chessleaf_0.2.2_x64-setup-unsigned.exe` (`5201a6fa…`) and `SHA256SUMS.txt`.
+- Checks: `tsc`, 43 unit tests (the board and reader browser suites ran on `adccb2c`). The APK was installed over 0.2.1 on the Pixel 9 with `adb install -r`. The test build running from `src-tauri/target/release` was closed first, and the installer was run silently (`/S`): the installed Windows app in `%LOCALAPPDATA%\Chessleaf` went from 0.2.0 to 0.2.2.
