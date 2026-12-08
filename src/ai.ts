@@ -32,3 +32,12 @@ export async function readJSON<T>(url: string, init?: RequestInit): Promise<T> {
   }
   return response.json();
 }
+
+/** Open a web page in the system browser (the app's own window opens none). */
+export async function openExternal(url: string): Promise<void> {
+  if (!/^https:\/\//.test(url)) return;
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    await openUrl(url);
+  } else window.open(url, "_blank", "noopener,noreferrer");
+}

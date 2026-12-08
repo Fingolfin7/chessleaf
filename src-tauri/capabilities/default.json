@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The reader's own library folder, choosing books to import, and the optional AI service",
+  "description": "The reader's own library folder, choosing books to import, the optional AI service, and opening its sign-in page in the browser",
   "windows": [
     "main"
   ],
@@ -35,6 +35,14 @@
         },
         {
           "url": "https://chatgpt.com/*"
+        }
+      ]
+    },
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://auth.openai.com/*"
         }
       ]
     }

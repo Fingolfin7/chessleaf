@@ -370,3 +370,30 @@ The Windows and Android Tauri builds use the compact PieceNet model on `piece-mo
 
 - The APK had shipped Tauri's default launcher icon since the first Android build: `tauri icon` had written the leaf set to `src-tauri/icons/android/`, but `src-tauri/gen/android/app/src/main/res/` still held the defaults from `tauri android init`. The leaf mipmaps and the adaptive icon (`mipmap-anydpi-v26`) are now in the Android project, with a teal (`#285E60`) adaptive background in place of white; Tauri's unused default drawables were removed. If icons are regenerated with `npx tauri icon`, copy `src-tauri/icons/android/*` into that `res/` folder again.
 - The 0.2.0 APK was rebuilt from `main` with only this change (same version, versionCode 2000, same debug key) and replaced `Chessleaf-0.2.0-arm64.apk` and `SHA256SUMS.txt` in release `v0.2.0` (new APK SHA-256 `b3dcdce7…25a34ea`). The `v0.2.0` tag still points at the older commit. It was installed over the phone's 0.1.0 (versionCode 1000) over Wi-Fi with `adb install -r`, keeping the library; the icon was checked inside the APK, not yet on the phone's launcher.
+
+## Session checkpoint, 2026-12-08: MOBI, live AI reading, easier AI settings (Opus 5.5)
+
+The owner asked to confirm or correct the README's two unchecked claims: MOBI import and AI passage reading in the apps.
+
+### MOBI
+
+- No MOBI is in the test library, so one was built in the session scratchpad from the first two chapters of the Delavilla EPUB. The generator is a small Python script (uncompressed PalmDOC, images as PDB records, `<img recindex="00001">`). Neither the script nor the book is in the repo.
+- Opened through the app's engine in Node (`openBook`, `renderPage`, `readPage` with the compact model): 42 pages, diagram images resolve from their records, 95 boards read on 31 pages, 8 unread, 3 flagged for review. The README claim holds.
+- Not covered: Kindle files with HUFF/CDIC compression or KF8-only files. MuPDF's MOBI support may not read those, and none was available to try.
+
+### Live AI reading (owner approved two reads, Codex sign-in, `gpt-6-luna`)
+
+Both reads used the new Windows build against the owner's library, on the Dvoretsky PDF with image crops only.
+- Diagram 1-2, page 18, "1 Ka6! Ka8 2 b6 Kb8 3 b7+- Note that 1 Kc6?! ... 4 Ka6!, etc." (5 printed lines, two parenthetical sidelines): 15 seconds. The transcription was exact, figurines included, and both sidelines were attached correctly. **No moves were shown**, though: the model marked the alternative first move `1 Kc6?!` as a second main line from the start, and `lineTree` withholds ambiguous main lines. Here that withheld the whole tree, so the reader got nothing. Whether a later main line from the same position should be demoted to a sideline with a warning, rather than withheld, is the owner's call. The draft is in `books/<id>/drafts/` for a day if it needs replaying.
+- Diagram 1-6, page 19, "1 Rf4?? Kg5! White resigned.": 9.6 seconds, both moves verified, Save offered. It was not saved: saved passage links have no delete route, so a test link would have stayed in the library.
+
+### AI settings (owner: "too frustrating to find the ai settings")
+
+- `src/Settings.tsx`: **AI passage reading** is now the first section of Settings, with a heading and a status line (Off / On with model / Not connected yet). The provider labels are clearer: "Off: local reading only", "ChatGPT sign-in (Codex)", "OpenAI API key". The passage panel's button is now **AI settings**.
+- The "Open Codex sign-in" link did nothing in the Windows app: Tauri opens no new windows for `target="_blank"`. `tauri-plugin-opener` / `@tauri-apps/plugin-opener` now open the page in the system browser (`openExternal` in `src/ai.ts`). The capability allows `https://auth.openai.com/*` only; another URL is refused, which was checked in the built app.
+- **Sign in with ChatGPT** starts the device login and opens the browser. The code has a Copy button. The dialog polls by itself at the login's interval and, once connected, saves provider `codex` with the chosen model. The old Check sign-in → Save settings sequence is no longer needed, though Check sign-in remains. The owner signed in this way in the Windows build.
+- Checks: `tsc`, 41 unit tests, and the reader suite's AI settings test on desktop and Pixel against a production build (`vite preview`; the dev server timed out cold as before). The Windows release build was rebuilt from this working tree. This overwrote the local `Chessleaf_0.2.0_x64-setup.exe`, which is not the installer in release `v0.2.0`. The installed app in `%LOCALAPPDATA%\Chessleaf` was not updated. The Android build was not rebuilt with these changes.
+
+### Found, not fixed
+
+- **Missing art for cached pages.** Dvoretsky page 18 (`page-17-v8.json`) refers to `p17-b*-v8-*.png`, and those files are not in `assets/`. The boards draw blank, the pinned board included, while their positions still play. `page-17-v7.json` and the v7 art are also still there, so the v8 cleanup never ran for this page. `processPage` trusts a cached page without checking its files. Checking for the first board's `originalUrl` and reading the page again when it is missing would repair it.

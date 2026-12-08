@@ -25,6 +25,7 @@ tauri-plugin-dialog = "2"
 tiny_http = "0.12"
 sha2 = "0.10"
 tauri-plugin-http = "2.10"
+tauri-plugin-opener = "2"
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }

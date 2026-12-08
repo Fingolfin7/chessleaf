@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { chooseTheme, savedTheme, type Theme } from "./theme";
-import { type AISettings, localSettings, readJSON } from "./ai";
+import { type AISettings, localSettings, openExternal, readJSON } from "./ai";
 import "./settings.css";
 import { LibrarySync } from "./LibrarySync";
 
@@ -37,6 +37,7 @@ export function Settings({
           ? { ...value, provider: previous.provider, model: previous.model }
           : value,
       );
+      setStored(value);
       onChange(value);
     }
   }
@@ -57,6 +58,61 @@ export function Settings({
       previous?.focus();
     };
   }, []);
+  /** What the device has saved, as opposed to choices not yet saved. */
+  const [stored, setStored] = useState<AISettings>(localSettings);
+  function saved(value: AISettings) {
+    chosen.current = false;
+    setSettings(value);
+    setStored(value);
+    onChange(value);
+  }
+  const connected =
+    (stored.provider === "codex" && stored.hasCodexLogin) ||
+    (stored.provider === "api" && stored.hasApiKey);
+  const status =
+    stored.provider === "local"
+      ? "Off. Passages are read from the book’s text or notation you enter."
+      : connected
+        ? `On: ${stored.provider === "codex" ? "ChatGPT sign-in" : "OpenAI API key"}, model ${stored.model}.`
+        : `Not connected yet. ${stored.provider === "codex" ? "Sign in below" : "Enter an API key below"} to read passages with a model.`;
+  /** Ask once whether the ChatGPT sign-in has finished; save it when it has. */
+  async function poll(attempt: Login) {
+    const result = await readJSON<{ status: string }>("/api/ai/auth/poll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ loginId: attempt.loginId }),
+    });
+    if (result.status !== "connected" || !alive.current) return;
+    const next = await readJSON<AISettings>("/api/ai/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "codex", model: model.current }),
+    });
+    if (!alive.current) return;
+    setLogin(null);
+    saved(next);
+    setNotice(`Signed in. Chessleaf reads passages with ${next.model}.`);
+  }
+  const model = useRef(settings.model);
+  model.current = settings.model;
+  useEffect(() => {
+    if (!login) return;
+    let stopped = false;
+    const every = Math.max(2, Math.min(login.interval || 5, 15)) * 1000;
+    const timer = window.setInterval(() => {
+      if (stopped) return;
+      poll(login).catch((e) => {
+        if (stopped || !alive.current) return;
+        stopped = true;
+        setLogin(null);
+        setError((e as Error).message);
+      });
+    }, every);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [login]);
   async function action(run: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -106,7 +162,7 @@ export function Settings({
         <header>
           <div>
             <h2 id="settings-title">Settings</h2>
-            <p>Choose how Chessleaf reads a passage.</p>
+            <p>AI passage reading, appearance and phone sync.</p>
           </div>
           <button
             type="button"
@@ -117,19 +173,9 @@ export function Settings({
             ×
           </button>
         </header>
-        <Appearance />
-        <LibrarySync />
-        {error && (
-          <p className="settings-error" role="alert">
-            {error}
-          </p>
-        )}
-        {notice && (
-          <p className="settings-notice" role="status">
-            {notice}
-          </p>
-        )}
         <form
+          className="settings-section settings-ai"
+          aria-labelledby="ai-title"
           onSubmit={(e) => {
             e.preventDefault();
             action(async () => {
@@ -143,120 +189,53 @@ export function Settings({
                 }),
               });
               setKey("");
-              setSettings(next);
-              onChange(next);
+              saved(next);
               setNotice("Settings saved.");
             });
           }}
         >
-          <section className="settings-section">
-            <label>
-              Read passages with
-              <select
-                aria-label="Read passages with"
-                value={settings.provider}
-                onChange={(e) => {
-                  chosen.current = true;
-                  setSettings({
-                    ...settings,
-                    provider: e.target.value as AISettings["provider"],
-                  });
-                }}
-              >
-                <option value="local">Local backup (no model)</option>
-                <option value="api">OpenAI API key</option>
-                <option value="codex">Codex sign-in</option>
-              </select>
-            </label>
+          <h3 id="ai-title">AI passage reading</h3>
+          <p className="ai-status" data-connected={connected || undefined}>
+            {status}
+          </p>
+          <label>
+            Read passages with
+            <select
+              aria-label="Read passages with"
+              value={settings.provider}
+              onChange={(e) => {
+                chosen.current = true;
+                setLogin(null);
+                setSettings({
+                  ...settings,
+                  provider: e.target.value as AISettings["provider"],
+                });
+              }}
+            >
+              <option value="local">Off: local reading only</option>
+              <option value="codex">ChatGPT sign-in (Codex)</option>
+              <option value="api">OpenAI API key</option>
+            </select>
+          </label>
+          {settings.provider !== "local" && (
             <p>
-              Local reading uses the book’s text layer or notation you enter.
-              When you choose to use a model, Chessleaf sends the selected
-              passage and starting position to your provider.
+              When you ask a model to read a passage, Chessleaf sends the
+              selected passage and starting position to OpenAI.
             </p>
-            {settings.provider !== "local" && (
-              <label>
-                Model
-                <input
-                  aria-label="Model"
-                  value={settings.model}
-                  onChange={(e) => {
-                    chosen.current = true;
-                    setSettings({ ...settings, model: e.target.value });
-                  }}
-                  required
-                  spellCheck={false}
-                  list="chessleaf-models"
-                />
-                <datalist id="chessleaf-models">
-                  <option value="gpt-6-luna" />
-                  <option value="gpt-6.1-sol" />
-                  <option value="gpt-6.1-terra" />
-                </datalist>
-              </label>
-            )}
-            {settings.provider === "api" && (
-              <>
-                <label>
-                  OpenAI API key
-                  <input
-                    aria-label="OpenAI API key"
-                    type="password"
-                    autoComplete="off"
-                    value={key}
-                    onChange={(e) => setKey(e.target.value)}
-                    placeholder={
-                      settings.hasApiKey
-                        ? "A key is saved. Enter a new one to replace it."
-                        : "Enter your API key"
-                    }
-                    spellCheck={false}
-                  />
-                </label>
-                <p>
-                  {settings.hasApiKey
-                    ? "An API key is saved on this device."
-                    : "The key will be stored on this device."}
-                </p>
-                {settings.hasApiKey && (
+          )}
+          {settings.provider === "codex" && (
+            <div className="codex-connect">
+              {settings.hasCodexLogin ? (
+                <p>Your ChatGPT account is connected on this device.</p>
+              ) : !login ? (
+                <>
+                  <p>
+                    Sign in once with your ChatGPT account. The sign-in page
+                    opens in your browser.
+                  </p>
                   <button
                     type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      action(async () => {
-                        const value = await readJSON<AISettings>(
-                          "/api/ai/settings",
-                          {
-                            method: "PUT",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                              provider: settings.provider,
-                              model: settings.model,
-                              clearApiKey: true,
-                            }),
-                          },
-                        );
-                        setKey("");
-                        setSettings(value);
-                        onChange(value);
-                        setNotice("API key removed.");
-                      })
-                    }
-                  >
-                    Remove API key
-                  </button>
-                )}
-              </>
-            )}
-            {settings.provider === "codex" && (
-              <div className="codex-connect">
-                <p>
-                  {settings.hasCodexLogin
-                    ? "Codex is connected."
-                    : "Connect your ChatGPT account to use Codex on this device."}
-                </p>
-                {!settings.hasCodexLogin && !login && (
-                  <button
-                    type="button"
+                    className="primary"
                     disabled={busy}
                     onClick={() =>
                       action(async () => {
@@ -265,91 +244,172 @@ export function Settings({
                           { method: "POST" },
                         );
                         setLogin(value);
+                        await openExternal(value.verificationUrl).catch(() =>
+                          setNotice(
+                            "Open the sign-in page with the button below.",
+                          ),
+                        );
                       })
                     }
                   >
-                    Connect Codex
+                    Sign in with ChatGPT
                   </button>
-                )}
-                {login && (
-                  <div className="login-instructions">
-                    <p>Open the sign-in page and enter this code:</p>
-                    <code>{login.userCode}</code>
-                    <a
-                      href={
-                        /^https:\/\//.test(login.verificationUrl)
-                          ? login.verificationUrl
-                          : undefined
+                </>
+              ) : (
+                <div className="login-instructions" aria-live="polite">
+                  <p>
+                    Enter this code on the sign-in page in your browser.
+                    Chessleaf connects by itself once you finish.
+                  </p>
+                  <code>{login.userCode}</code>
+                  <div className="sync-actions">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigator.clipboard
+                          ?.writeText(login.userCode)
+                          .then(() => setNotice("Code copied."))
+                          .catch(() => undefined)
                       }
-                      target="_blank"
-                      rel="noopener noreferrer"
                     >
-                      Open Codex sign-in
-                    </a>
+                      Copy code
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openExternal(login.verificationUrl).catch((e) =>
+                          setError((e as Error).message),
+                        )
+                      }
+                    >
+                      Open the sign-in page
+                    </button>
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() =>
-                        action(async () => {
-                          const result = await readJSON<{
-                            status: string;
-                          }>("/api/ai/auth/poll", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ loginId: login.loginId }),
-                          });
-                          if (result.status === "connected") {
-                            setLogin(null);
-                            await refresh(true);
-                            setNotice(
-                              "Codex is connected. Save settings to use it.",
-                            );
-                          } else
-                            setNotice(
-                              "Sign-in is still pending. Finish in the sign-in page, then check again.",
-                            );
-                        })
-                      }
+                      onClick={() => action(() => poll(login))}
                     >
                       Check sign-in
                     </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setLogin(null)}
-                    >
-                      Cancel sign-in
+                    <button type="button" onClick={() => setLogin(null)}>
+                      Cancel
                     </button>
                   </div>
-                )}
-                {settings.hasCodexLogin && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      action(async () => {
-                        await readJSON("/api/ai/auth/disconnect", {
-                          method: "POST",
-                        });
-                        await refresh();
-                        setNotice("Codex disconnected.");
-                      })
-                    }
-                  >
-                    Disconnect Codex
-                  </button>
-                )}
-              </div>
-            )}
-          </section>
+                  <p className="login-wait">Waiting for the sign-in…</p>
+                </div>
+              )}
+              {settings.hasCodexLogin && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    action(async () => {
+                      await readJSON("/api/ai/auth/disconnect", {
+                        method: "POST",
+                      });
+                      await refresh();
+                      setNotice("ChatGPT account disconnected.");
+                    })
+                  }
+                >
+                  Disconnect ChatGPT
+                </button>
+              )}
+            </div>
+          )}
+          {settings.provider === "api" && (
+            <>
+              <label>
+                OpenAI API key
+                <input
+                  aria-label="OpenAI API key"
+                  type="password"
+                  autoComplete="off"
+                  value={key}
+                  onChange={(e) => setKey(e.target.value)}
+                  placeholder={
+                    settings.hasApiKey
+                      ? "A key is saved. Enter a new one to replace it."
+                      : "Enter your API key"
+                  }
+                  spellCheck={false}
+                />
+              </label>
+              <p>
+                {settings.hasApiKey
+                  ? "An API key is saved on this device."
+                  : "The key is stored on this device only."}
+              </p>
+              {settings.hasApiKey && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    action(async () => {
+                      const value = await readJSON<AISettings>(
+                        "/api/ai/settings",
+                        {
+                          method: "PUT",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            provider: settings.provider,
+                            model: settings.model,
+                            clearApiKey: true,
+                          }),
+                        },
+                      );
+                      setKey("");
+                      saved(value);
+                      setNotice("API key removed.");
+                    })
+                  }
+                >
+                  Remove API key
+                </button>
+              )}
+            </>
+          )}
+          {settings.provider !== "local" && (
+            <label>
+              Model
+              <input
+                aria-label="Model"
+                value={settings.model}
+                onChange={(e) => {
+                  chosen.current = true;
+                  setSettings({ ...settings, model: e.target.value });
+                }}
+                required
+                spellCheck={false}
+                list="chessleaf-models"
+              />
+              <datalist id="chessleaf-models">
+                <option value="gpt-6-luna" />
+                <option value="gpt-6.1-sol" />
+                <option value="gpt-6.1-terra" />
+              </datalist>
+            </label>
+          )}
+          {error && (
+            <p className="settings-error" role="alert">
+              {error}
+            </p>
+          )}
+          {notice && (
+            <p className="settings-notice" role="status">
+              {notice}
+            </p>
+          )}
           <button
             className="primary settings-save"
             type="submit"
-            disabled={busy}
+            disabled={busy || !!login}
           >
             Save settings
           </button>
         </form>
+        <Appearance />
+        <LibrarySync />
       </div>
     </div>
   );

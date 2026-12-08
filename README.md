@@ -53,7 +53,12 @@ Once paired, the phone syncs when Chessleaf opens and when you select **Sync now
 
 ## Optional AI for reading passages
 
-Chessleaf can read supported notation from the book’s text layer or from text you paste. For model-assisted reading, open **Settings** and choose **OpenAI API key** to use your own key, or **Codex sign-in** to connect your ChatGPT account. Choose a model and save the settings. When you ask a model to read a passage, Chessleaf sends the selected excerpt and starting position to the provider. Credentials stay on the device where you configured them.
+Chessleaf can read supported notation from the book’s text layer or from text you paste. For model-assisted reading, open **Settings**. **AI passage reading** is the first section.
+
+- **ChatGPT sign-in (Codex):** select **Sign in with ChatGPT**. The sign-in page opens in your browser. Enter the code Chessleaf shows, and the app connects and saves the setting by itself.
+- **OpenAI API key:** enter your key and select **Save settings**.
+
+The status line at the top of the section shows whether a model is connected. When you ask a model to read a passage, Chessleaf sends the selected excerpt and starting position to OpenAI. Every move it returns is replayed from the diagram before it is shown. A line the model attaches ambiguously is held back rather than guessed. Credentials stay on the device where you configured them.
 
 ## Development checks
 

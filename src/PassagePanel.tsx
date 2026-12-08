@@ -415,7 +415,7 @@ export function PassagePanel(props: Props) {
             : `Use ${settings.model}`}
         </label>
         <button type="button" onClick={props.onSettings}>
-          Model settings
+          AI settings
         </button>
       </div>
       {useModel && (
@@ -424,7 +424,7 @@ export function PassagePanel(props: Props) {
           {settings.provider === "codex"
             ? "your Codex sign-in"
             : "your OpenAI API key"}
-          . {!ready && "Connect it in Model settings first."}
+          . {!ready && "Connect it in AI settings first."}
         </p>
       )}
       {!ready && (

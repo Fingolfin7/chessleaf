@@ -165,3 +165,19 @@
 .settings-appearance p {
   margin: 8px 0 0;
 }
+.settings-dialog .ai-status {
+  margin: 0 0 4px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.settings-dialog .ai-status[data-connected] {
+  background: var(--hover);
+  color: var(--teal);
+  font-weight: 600;
+}
+.settings-dialog .login-wait {
+  margin: 0;
+  font-style: italic;
+}
