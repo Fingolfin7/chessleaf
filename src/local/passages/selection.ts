@@ -3,8 +3,7 @@ export type PixelBox = [number, number, number, number];
 export type CropImages = (page: Uint8Array, width: number, height: number, boxes: PixelBox[]) => Promise<string[]>;
 
 export const OCR_WARNINGS = [
-  "Local text recognition is unavailable. Paste the moves into the editable text box.",
-  "Chess figurines and old notation may be misread. Review and edit the recognized text before following the line.",
+  "Local text recognition is unavailable for scanned pages. Type or paste the passage into the text box, or connect an AI model in AI settings.",
 ];
 export const PAGE_IMAGE_ERROR = "The local page image could not be opened. Reload the page and select again.";
 const DIMENSION_MISMATCH = "Page dimensions do not match the rendered image. Reload the page and select again.";

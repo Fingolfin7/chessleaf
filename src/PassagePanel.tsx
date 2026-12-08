@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type AISettings, readJSON } from "./ai";
 import type { Diagram } from "./Board";
 import { BranchReview } from "./BranchReview";
+import { Icon } from "./Icon";
 import { PositionEditor } from "./PositionEditor";
 import { RepairSuggestion } from "./RepairSuggestion";
 import type {
@@ -286,21 +287,30 @@ export function PassagePanel(props: Props) {
     props.onInvalidate();
     setSaved(false);
   }
+  const notes = [
+    ...(unconfirmed
+      ? ["Confirm or change the suggested variation start before saving."]
+      : []),
+    ...(result?.warnings ?? []),
+    ...(result?.errors.length
+      ? [
+          "Some notation could not be resolved. Only verified moves are shown; review the text before saving.",
+        ]
+      : []),
+  ];
+  const canSave = !!result?.moves.length && !saved && !unconfirmed;
   return (
     <section className="passage-panel" aria-label="Link a passage" ref={panel}>
       <header>
-        <div>
-          <h2>{initialLink ? "Linked passage" : "Link a passage"}</h2>
-          <p>
-            Moves start from the printed diagram and the selected side to move.
-          </p>
-        </div>
+        <h2>{initialLink ? "Linked passage" : "Link a passage"}</h2>
         <button
           type="button"
+          className="icon-button"
           aria-label="Close passage"
+          title="Close passage"
           onClick={props.onClose}
         >
-          ×
+          <Icon name="close" size={16} />
         </button>
       </header>
       {props.needsReview && !result && (
@@ -320,36 +330,41 @@ export function PassagePanel(props: Props) {
           )}
         </div>
       )}
-      <div className="passage-areas">
-        <div>
-          <strong>
-            {rects.length
-              ? `${rects.length} selected area${rects.length === 1 ? "" : "s"}`
-              : "No areas selected"}
-          </strong>
-          <p>
-            Select each column separately, in reading order. You can also paste
-            or type the passage below.
+      {!rects.length &&
+        !text.trim() &&
+        (props.selecting ? (
+          <p className="passage-selecting" role="status">
+            Drag around the passage on the page, one column at a time in
+            reading order, then choose <strong>Review passage</strong>.
           </p>
-        </div>
-        <button
-          type="button"
-          onClick={props.onSelect}
-          disabled={!!busy || rects.length >= 8}
-        >
-          {rects.length ? "Select another area" : "Select passage"}
-        </button>
-      </div>
+        ) : (
+          <div className="passage-start">
+            <button
+              type="button"
+              className="primary"
+              onClick={props.onSelect}
+              disabled={!!busy}
+            >
+              Select the passage on the page
+            </button>
+            <p>
+              Drag around each column in reading order, or paste the text
+              below.
+            </p>
+          </div>
+        ))}
       <div className={reading && rects.length ? "passage-compare" : undefined}>
         {!!rects.length && (
           <ol className="crop-list">
             {rects.map((rect, i) => (
               <li key={i}>
                 <div>
-                  Area {i + 1}
+                  <span>Area {i + 1}</span>
                   <button
                     type="button"
+                    className="icon-button"
                     aria-label={`Remove area ${i + 1}`}
+                    title={`Remove area ${i + 1}`}
                     disabled={!!busy}
                     onClick={() => {
                       props.onRectsChange(rects.filter((__, j) => i !== j));
@@ -357,7 +372,7 @@ export function PassagePanel(props: Props) {
                       setSaved(false);
                     }}
                   >
-                    Remove
+                    <Icon name="close" size={14} />
                   </button>
                 </div>
                 {props.pageImageUrl && (
@@ -375,6 +390,17 @@ export function PassagePanel(props: Props) {
                 )}
               </li>
             ))}
+            {rects.length < 8 && (
+              <li className="crop-add">
+                <button
+                  type="button"
+                  onClick={props.onSelect}
+                  disabled={!!busy}
+                >
+                  + Add another area
+                </button>
+              </li>
+            )}
           </ol>
         )}
         {reading && result && (
@@ -391,95 +417,65 @@ export function PassagePanel(props: Props) {
       <textarea
         id="passage-text"
         aria-label="Passage text"
-        rows={5}
+        rows={3}
         value={text}
         onChange={(e) => editText(e.target.value)}
-        placeholder="Select a printed passage to read its text, or paste the book’s analysis here."
+        placeholder={
+          rects.length
+            ? "The text read from the selection appears here, to check and edit."
+            : "Or paste the book’s analysis here."
+        }
         disabled={!!busy}
       />
       <div className="passage-provider">
-        <label>
-          <input
-            type="checkbox"
-            checked={useModel}
-            disabled={!ready || !!busy}
-            onChange={(e) => {
-              setUseModel(e.target.checked);
-              setResult(null);
-              props.onInvalidate();
-              setSaved(false);
-            }}
-          />
-          {!ready
-            ? "Connect a model to read images directly"
-            : `Use ${settings.model}`}
-        </label>
-        <button type="button" onClick={props.onSettings}>
+        {ready ? (
+          <label
+            title={`The selected areas and text are sent through ${
+              settings.provider === "codex"
+                ? "your ChatGPT sign-in"
+                : "your OpenAI API key"
+            }.`}
+          >
+            <input
+              type="checkbox"
+              checked={useModel}
+              disabled={!!busy}
+              onChange={(e) => {
+                setUseModel(e.target.checked);
+                setResult(null);
+                props.onInvalidate();
+                setSaved(false);
+              }}
+            />
+            Read with {settings.model}
+          </label>
+        ) : (
+          <span>No AI model connected: local reading only.</span>
+        )}
+        <button type="button" className="link-button" onClick={props.onSettings}>
           AI settings
         </button>
       </div>
-      {useModel && (
-        <p className="passage-model-note">
-          The selected areas and passage text will be interpreted through{" "}
-          {settings.provider === "codex"
-            ? "your Codex sign-in"
-            : "your OpenAI API key"}
-          . {!ready && "Connect it in AI settings first."}
-        </p>
-      )}
-      {!ready && (
-        <p className="passage-model-note">
-          No model is connected. The local OCR and notation backup is available;
-          connect a model in Settings to interpret the selected images directly.
-        </p>
-      )}
-      <div className="passage-actions">
-        <button
-          type="button"
-          className="primary"
-          disabled={!!busy || (!text.trim() && !rects.length)}
-          onClick={() => interpret(false)}
-        >
-          {useModel ? "Read passage with model" : "Read passage"}
-        </button>
-        {(!!rects.length || !!text.trim()) && (
-          <button
-            type="button"
-            disabled={!!busy}
-            onClick={() => interpret(true)}
-          >
-            Use local backup
-          </button>
-        )}
-        <button
-          type="button"
-          disabled={!!busy || !result?.moves.length || saved || unconfirmed}
-          onClick={save}
-        >
-          {saved ? "Passage link saved" : "Save passage link"}
-        </button>
-      </div>
-      {unconfirmed && (
-        <p className="passage-warning">
-          Confirm or change the suggested variation start before saving.
-        </p>
-      )}
-      {busy && <p role="status">{busy}</p>}
-      {error && (
-        <p className="passage-error" role="alert">
-          {error}
-        </p>
-      )}
-      {result?.warnings?.map((warning, i) => (
-        <p className="passage-warning" key={i}>
-          {warning}
-        </p>
-      ))}
-      {!!result?.errors.length && (
-        <p className="passage-warning" role="alert">
-          Some notation could not be resolved. Only verified moves are shown;
-          review the text before saving.
-        </p>
+      {(busy || error || !!notes.length) && (
+        <div className="passage-messages">
+          {busy && (
+            <p className="passage-busy" role="status">
+              {busy}
+            </p>
+          )}
+          {error && (
+            <p className="passage-error" role="alert">
+              {error}
+            </p>
+          )}
+          {!!notes.length && (
+            <ul className="passage-notes" role="status">
+              {notes.map((note, i) => (
+                <li key={i}>{note}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {result?.repair && (
         <RepairSuggestion
@@ -519,6 +515,36 @@ export function PassagePanel(props: Props) {
           )}
         </div>
       )}
+      <div className="passage-actions">
+        <button
+          type="button"
+          className={canSave ? undefined : "primary"}
+          disabled={!!busy || (!text.trim() && !rects.length)}
+          onClick={() => interpret(false)}
+        >
+          {result ? "Read again" : "Read passage"}
+        </button>
+        {useModel && ready && (!!rects.length || !!text.trim()) && (
+          <button
+            type="button"
+            disabled={!!busy}
+            title="Read the text box with Chessleaf’s own notation reader, without a model"
+            onClick={() => interpret(true)}
+          >
+            Read locally
+          </button>
+        )}
+        {(canSave || saved) && (
+          <button
+            type="button"
+            className="primary"
+            disabled={!!busy || !canSave}
+            onClick={save}
+          >
+            {saved ? "Passage link saved" : "Save passage link"}
+          </button>
+        )}
+      </div>
       {editing && props.diagram && (
         <PositionEditor
           bookId={bookId}

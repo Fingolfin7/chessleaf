@@ -193,10 +193,9 @@ export function passageRoutes(library: LocalLibrary, store: Store, options: Pass
       if (!reading) {
         if (modelReady && !text.trim() && rects.length) warnings.push(...OCR_WARNINGS);
         reading = reviewed("local", text, fen, {}, diagram);
-        warnings.push(textSource === "book"
-          ? "Local reading follows the notation's printed order. Check prose and where each variation starts; edit the text if needed."
-          : "Local reading follows the notation's printed order. Check OCR, prose, and where each variation starts; edit the text if needed.");
-        if (!text.trim()) warnings.push("No text could be read locally. Paste the passage, or connect an image-capable model in Settings.");
+        if (text.trim()) warnings.push("Local reading follows the notation's printed order. Check where each variation starts, and edit the text if needed.");
+        else if (!warnings.some((warning) => OCR_WARNINGS.includes(warning)))
+          warnings.push("No text could be read locally. Type or paste the passage, or connect an AI model in AI settings.");
       }
       const draft: Draft = { id: randomToken(), diagramId, boardPage, diagramRect: diagram.rect ?? null,
         sourcePage, rects: selected, text: reading.transcript, tree: reading, source, warnings, createdAt: now(),

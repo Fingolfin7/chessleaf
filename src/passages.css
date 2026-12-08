@@ -80,133 +80,213 @@
   font-size: 12px;
 }
 .passage-panel {
-  max-width: 900px;
-  margin: 18px auto;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  padding: 20px;
-  background: var(--surface);
-  scroll-margin: 24px;
+  /* A section of the study panel, not a card inside it. */
+  border-top: 1px solid var(--line);
+  padding: 12px 0 0;
+  scroll-margin: 12px;
 }
 .passage-panel header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 18px;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 .passage-panel h2 {
-  font-size: 17px;
+  font-size: 15px;
+  font-weight: 600;
   margin: 0;
+}
+.passage-panel header .icon-button {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  color: var(--slate);
 }
 .passage-panel p {
   color: var(--slate);
   font-size: 12px;
-  margin: 5px 0 12px;
+  margin: 6px 0 0;
 }
-.passage-areas {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin: 12px 0;
+.passage-start {
+  margin-bottom: 12px;
 }
-.passage-areas strong {
+.passage-start button {
+  width: 100%;
   font-size: 13px;
-  font-weight: 600;
-}
-.passage-areas button {
-  font-size: 12px;
+  padding: 9px 12px;
 }
 .crop-list {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   list-style: none;
   padding: 0;
-  margin: 0 0 12px;
+  margin: 0 0 10px;
 }
 .crop-list li {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 5px 8px;
+  gap: 4px;
+  padding: 4px 4px 6px 10px;
   background: var(--surface-2);
-  border-radius: 5px;
-  font-size: 12px;
-  min-width: 140px;
-  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--slate);
+  min-width: 0;
 }
 .crop-list li > div {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 8px;
 }
-.crop-list svg {
-  width: 220px;
-  max-width: 100%;
-  max-height: 110px;
-  background: var(--surface);
-}
-.crop-list button {
+.crop-list li > div .icon-button {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
   border: 0;
   background: transparent;
-  padding: 3px 6px;
-  font-size: 11px;
+  color: var(--slate);
+}
+.crop-list svg {
+  display: block;
+  width: 100%;
+  max-height: 180px;
+  background: var(--surface);
+  border-radius: 4px;
+}
+.crop-list li.crop-add {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.crop-add button {
+  width: 100%;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-style: dashed;
+  background: transparent;
+  color: var(--teal);
 }
 .passage-text-label {
   display: block;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  margin-bottom: 6px;
+  color: var(--slate);
+  margin-bottom: 4px;
 }
 .passage-panel textarea {
   display: block;
   width: 100%;
   min-width: 0;
-  padding: 10px;
+  padding: 8px 10px;
   border: 1px solid var(--line-strong);
   border-radius: 6px;
   resize: vertical;
+  font-size: 13px;
+  line-height: 1.45;
 }
 .passage-provider {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin: 12px 0;
+  gap: 8px;
+  margin: 8px 0 0;
   font-size: 12px;
+  color: var(--slate);
 }
 .passage-provider label {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
+  color: var(--ink);
 }
-.passage-provider button {
-  padding: 4px 8px;
+.link-button {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
   font-size: 12px;
+  color: var(--teal);
+  white-space: nowrap;
 }
+.link-button:not(.chessleaf-square):hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+/* Kept at the foot of the panel while the reading above it scrolls. */
 .passage-actions {
+  position: sticky;
+  bottom: -16px;
+  z-index: 2;
   display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin-top: 14px;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 10px 0 16px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
 }
 .passage-actions button {
+  flex: 1 1 0;
+  min-width: 0;
   font-size: 12px;
+  padding: 8px 8px;
+}
+.layout-sheet .passage-actions {
+  bottom: -14px;
+  padding-bottom: 14px;
+}
+.study-panel.is-static .passage-actions {
+  position: static;
+}
+.passage-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.passage-panel .passage-messages p,
+.passage-notes {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  border-radius: 6px;
+  padding: 7px 10px;
+}
+.passage-panel .passage-busy {
+  color: var(--ink);
+  background: var(--info-bg);
 }
 .passage-panel .passage-error {
   color: var(--danger-text);
-  margin-top: 12px;
+  background: var(--danger-bg);
+}
+.passage-notes {
+  list-style: none;
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-line);
+}
+.passage-notes li + li {
+  margin-top: 4px;
 }
 .passage-panel .passage-warning {
   color: var(--warn-text);
-  margin-top: 12px;
+  margin-top: 10px;
+}
+.passage-warning {
+  font-size: 12px;
+  background: var(--warn-bg);
+  border-radius: 6px;
+  padding: 8px 10px;
 }
 .passage-result {
-  border-top: 1px solid var(--line);
-  margin-top: 18px;
-  padding-top: 14px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
 }
 .passage-result-heading {
   display: flex;
@@ -256,18 +336,6 @@
   }
   .selection-toolbar > div:last-child {
     flex-direction: column;
-  }
-  .passage-panel {
-    padding: 15px;
-  }
-  .passage-areas {
-    align-items: flex-start;
-  }
-  .passage-provider {
-    gap: 6px;
-  }
-  .passage-actions > button {
-    flex: 1;
   }
 }
 .study-line-navigation .analysis-remove {
@@ -460,21 +528,15 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-/* Inside the study panel the passage tools take the panel's width. */
-.study-panel .passage-panel {
-  max-width: none;
-  margin: 12px 0;
-  padding: 14px;
-  scroll-margin: 12px;
-}
-.study-panel .passage-panel header {
-  flex-wrap: wrap;
-}
 @container panel (max-width: 560px) {
   .passage-compare {
     grid-template-columns: minmax(0, 1fr);
   }
-  .passage-actions > button {
-    flex: 1 1 auto;
-  }
+}
+.passage-panel .passage-selecting {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--info-bg);
+  color: var(--ink);
 }

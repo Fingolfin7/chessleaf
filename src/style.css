@@ -573,30 +573,66 @@ main.fit-width .book-page {
   );
   margin: 0 auto;
 }
+/* One row: the board's own controls, a rule, then the tools that open below. */
+/* With a passage or line open, a short window gives the board less room. */
+.study-panel:is(.layout-left, .layout-right):has(.passage-panel, .notation-panel)
+  .board-slot {
+  width: min(
+    100%,
+    max(200px, 100dvh - var(--topbar-h) - env(safe-area-inset-top) - 470px)
+  );
+}
+.layout-sheet:has(.passage-panel, .notation-panel) .board-slot {
+  width: min(100%, 28dvh);
+}
 .panel-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  padding: 12px 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 1px repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--line);
+}
+.panel-actions::after {
+  content: "";
+  grid-row: 1;
+  grid-column: 4;
+  margin: 8px 0;
+  background: var(--line);
+}
+.panel-actions > .action:nth-child(4) {
+  grid-column: 5;
+}
+.panel-actions > .action:nth-child(5) {
+  grid-column: 6;
+}
+.panel-actions > .action:nth-child(6) {
+  grid-column: 7;
+}
+.panel-actions > .action:nth-child(n + 4) {
+  grid-row: 1;
 }
 .action {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 3px;
+  justify-content: flex-start;
+  gap: 2px;
   min-width: 0;
-  padding: 8px 4px 7px;
-  font-size: 12px;
-  line-height: 1.2;
+  padding: 6px 2px 5px;
+  font-size: 11px;
+  line-height: 1.15;
   white-space: normal;
   text-align: center;
   border-radius: 8px;
+  border-color: transparent;
+  background: transparent;
 }
-.action[aria-pressed="true"] {
+.action:not(.chessleaf-square):hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.action[aria-pressed="true"],
+.action[aria-pressed="true"]:not(.chessleaf-square):hover:not(:disabled) {
   background: var(--teal-soft);
-  border-color: var(--teal-line);
   color: var(--teal);
 }
 .action.needs-attention {
@@ -763,11 +799,12 @@ main.fit-width .book-page {
   border-top: 1px solid var(--line);
   box-shadow: 0 -6px 24px #24363f12;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.2fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   grid-template-areas:
-    "board head body"
-    "board actions body";
+    "board head"
+    "board actions"
+    "board body";
   padding: 0 max(16px, (100vw - 1280px) / 2) env(safe-area-inset-bottom);
 }
 .study-panel.is-floating.layout-bottom.is-pinned {
@@ -788,11 +825,12 @@ main.fit-width .book-page {
 .layout-bottom.is-floating .panel-actions {
   grid-area: actions;
   align-content: start;
+  width: min(100%, 560px);
   border-bottom: 0;
 }
 .layout-bottom.is-floating .panel-body {
   grid-area: body;
-  border-left: 1px solid var(--line);
+  border-top: 1px solid var(--line);
   padding-top: 4px;
 }
 
@@ -844,18 +882,12 @@ main.fit-width .book-page {
   width: min(100%, 36dvh);
 }
 .layout-sheet .panel-actions {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 4px;
-  padding: 8px 8px;
+  gap: 2px;
+  padding: 6px 6px;
 }
 .layout-sheet .action {
   font-size: 10.5px;
-  padding: 6px 2px;
-  border-color: transparent;
-  background: transparent;
-}
-.layout-sheet .action[aria-pressed="true"] {
-  background: var(--teal-soft);
+  padding: 6px 1px;
 }
 .layout-sheet .panel-body {
   padding: 0 14px 14px;
