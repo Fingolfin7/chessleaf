@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Board,
@@ -42,7 +42,13 @@ import {
   usePinnedRect,
 } from "./StudyPanel";
 import type { ReaderPage as Page } from "./readerPage";
-import { localPagePicture, localReadAhead, startLocalLibrary } from "./local";
+import {
+  localPagePicture,
+  localReadAhead,
+  pickOriginal,
+  startLocalLibrary,
+} from "./local";
+import { PieceSearchNotice, usePieceSearch } from "./PieceSearch";
 import { LIBRARY_CHANGED } from "./LibrarySync";
 import { applyTheme } from "./theme";
 
@@ -176,7 +182,18 @@ function App() {
     [extractRequest, setExtractRequest] = useState(0),
     [passageVersion, setPassageVersion] = useState(0);
   const readingKey = book ? `${book.id}:${index}` : "";
-  const page = loadedPage?.key === readingKey ? loadedPage : null;
+  const pieces = usePieceSearch(book?.id, book?.initialPage ?? 0);
+  // Cutouts found since this page was read fill in the pieces it lacks.
+  const page = useMemo(() => {
+    if (loadedPage?.key !== readingKey) return null;
+    return {
+      ...loadedPage,
+      boards: loadedPage.boards.map((d) => ({
+        ...d,
+        sprites: { ...pieces.sprites, ...d.sprites },
+      })),
+    };
+  }, [loadedPage, readingKey, pieces.sprites]);
   const picture = usePagePicture(book, index);
   const dock = useDock(),
     [slot, setSlot] = useState<HTMLElement | null>(null),
@@ -290,6 +307,19 @@ function App() {
     setBook(next);
     setIndex(next.initialPage ?? 0);
     setError("");
+  }
+  function bookRemoved(removed: LibraryBook) {
+    analysisSaves.forget(removed.id);
+    if (localStorage.getItem("chessleaf:lastBook") === removed.id)
+      localStorage.removeItem("chessleaf:lastBook");
+    setLibrary((books) => books.filter((item) => item.id !== removed.id));
+    if (book?.id !== removed.id) return;
+    setBook(null);
+    setPage(null);
+    setActive(null);
+    setExpanded(false);
+    setError("");
+    setBusy(false);
   }
   function activate(id: string) {
     if (active !== id) {
@@ -489,13 +519,28 @@ function App() {
         .querySelector(".notation-panel")
         ?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }, [lineOpen]);
-  async function importBook(file?: File) {
+  async function chooseBook() {
+    const pick = pickOriginal();
+    if (!pick) return upload.current?.click();
+    try {
+      const chosen = await pick();
+      if (chosen)
+        await importBook(
+          new File([chosen.bytes as BlobPart], chosen.name),
+          chosen.path,
+        );
+    } catch {
+      setError("This file could not be opened. Choose another book.");
+    }
+  }
+  async function importBook(file?: File, path?: string) {
     if (!file) return;
     const seq = ++fileSeq.current;
     setBusy(true);
     setError("");
     const body = new FormData();
     body.append("file", file);
+    if (path) body.append("path", path);
     try {
       const next = await request<Book>("/api/books", { method: "POST", body });
       if (seq === fileSeq.current) openBook(next);
@@ -1106,7 +1151,7 @@ function App() {
             className="icon-button labelled open-book"
             aria-label="Open a book"
             title="Open a book"
-            onClick={() => upload.current?.click()}
+            onClick={chooseBook}
           >
             <Icon name="open" />
             <span>Open a book</span>
@@ -1175,7 +1220,7 @@ function App() {
               Open a chess book. Explore its diagrams with the pieces and
               printing you know.
             </p>
-            <button className="primary" onClick={() => upload.current?.click()}>
+            <button className="primary" onClick={chooseBook}>
               Choose a book
             </button>
             <p className="small">
@@ -1364,6 +1409,7 @@ function App() {
           {activeBody || idleBody}
         </StudyPanel>
       )}
+      <PieceSearchNotice key={book?.id} progress={pieces.progress} />
       {!book && (
         <footer className="app-footer">
           <span>Chess books, brought to life.</span>
@@ -1408,8 +1454,9 @@ function App() {
           onClose={() => setLibraryOpen(false)}
           onAdd={() => {
             setLibraryOpen(false);
-            upload.current?.click();
+            void chooseBook();
           }}
+          onRemoved={bookRemoved}
         />
       )}
       {settingsOpen && (

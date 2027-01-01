@@ -266,7 +266,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         }
       },
     }),
-    [game, diagram.fen],
+    [game, diagram.fen, diagram.sprites],
   );
 
   function play(

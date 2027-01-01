@@ -1,0 +1,88 @@
+/* Over the desk, clear of the study panel wherever it is docked. */
+.piece-search {
+  position: fixed;
+  z-index: 15;
+  left: 16px;
+  bottom: calc(var(--dock-h, 0px) + env(safe-area-inset-bottom) + 16px);
+  width: min(284px, 100vw - 32px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 6px;
+  align-items: start;
+  padding: 10px 8px 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 6px 26px #24363f26;
+  font-size: 12px;
+}
+.has-floating-panel.layout-left .piece-search {
+  left: calc(var(--panel-size) + 16px);
+}
+.piece-search-text {
+  display: grid;
+  gap: 2px;
+  padding-top: 4px;
+}
+.piece-search-text strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.piece-search-text span {
+  color: var(--slate);
+  font-variant-numeric: tabular-nums;
+}
+.piece-search .icon-button {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+}
+.piece-search-bar {
+  grid-column: 1 / -1;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.piece-search-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--teal);
+  transition: width 0.4s ease;
+}
+/* A phone: a slim bar along the bottom, below the page-turn buttons. */
+.is-narrow .piece-search {
+  left: 0;
+  right: 0;
+  bottom: var(--dock-h, 0px);
+  width: auto;
+  gap: 0 6px;
+  align-items: center;
+  padding: 7px 8px calc(5px + env(safe-area-inset-bottom)) 16px;
+  border-width: 1px 0 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* Tucked under the sheet's rounded corners. */
+.is-narrow:has(.study-panel.is-floating) .piece-search {
+  bottom: calc(var(--dock-h, 0px) - 16px);
+  padding-bottom: 21px;
+}
+.is-narrow .piece-search-text {
+  gap: 0;
+  padding-top: 0;
+}
+.is-narrow .piece-search-bar {
+  position: absolute;
+  grid-column: auto;
+  inset: -1px 0 auto;
+  height: 4px;
+  margin: 0;
+  border-radius: 0;
+}
+.is-narrow:has(.piece-search) main {
+  padding-bottom: calc(var(--dock-h, 0px) + 60px);
+}

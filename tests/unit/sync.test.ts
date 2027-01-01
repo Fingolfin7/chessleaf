@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MemoryStore, readJson, writeJson } from "../../src/local/store";
+import type { Engine } from "../../src/engine/client";
+import { LocalLibrary } from "../../src/local/library";
 import { LocalSync, syncWith } from "../../src/local/sync";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
@@ -75,6 +77,33 @@ test("changes and deletions travel both ways, and the later change wins", async 
     assert.deepEqual(Object.keys(await readJson(store, `${dir}/corrections.json`, {})), ["p2-b0"]);
     assert.deepEqual(Object.keys(await readJson(store, `${dir}/analysis.json`, {})), ["p2-b0"]);
   }
+});
+
+test("a book removed on one device stays on the other, whole, and comes back only when opened again", async () => {
+  const a = await library();
+  const b = await library();
+  const { id, dir } = await addBook(a.store);
+  const pdf = (await a.store.read(`${dir}/source.pdf`))!;
+  await writeJson(a.store, `${dir}/progress.json`, { page: 4, updated: 1100 });
+  await writeJson(a.store, `${dir}/analysis.json`, { "p1-b0": { w: { rootFen: "x", nodes: [], updated: 1300 } } });
+  await syncWith(b.sync, a.sync);
+
+  const engine = { call: async () => ({ pageCount: 9, title: "Endgames", format: "PDF" }) } as unknown as Engine;
+  const computer = new LocalLibrary(a.store, engine);
+  await computer.removeBook(id);
+  // The other device reads on, and either may start the sync.
+  await writeJson(b.store, `${dir}/progress.json`, { page: 6, updated: 9000 });
+  for (const report of [await syncWith(b.sync, a.sync), await syncWith(a.sync, b.sync)]) {
+    assert.deepEqual([report.sent, report.received, report.files], [0, 0, 0]);
+  }
+  assert.deepEqual(await a.store.list(dir), []);
+  assert.ok(b.store.files.has(`${dir}/source.pdf`));
+  assert.deepEqual(Object.keys(await readJson(b.store, `${dir}/analysis.json`, {})), ["p1-b0"]);
+
+  await computer.importBook(pdf, "Endgames.pdf");
+  await syncWith(b.sync, a.sync);
+  assert.equal((await readJson<{ page: number }>(a.store, `${dir}/progress.json`, { page: -1 })).page, 6);
+  assert.deepEqual(Object.keys(await readJson(a.store, `${dir}/analysis.json`, {})), ["p1-b0"]);
 });
 
 test("a damaged book is refused", async () => {

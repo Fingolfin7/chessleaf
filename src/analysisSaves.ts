@@ -123,6 +123,21 @@ export function useAnalysisSaves() {
     void flush(key);
   }
 
+  /** Drop what is still unsaved for a book that has left the library. */
+  function forget(bookId: string) {
+    const next = { ...latest.current };
+    for (const [key, item] of Object.entries(next)) {
+      if (item.bookId !== bookId) continue;
+      delete next[key];
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        /* Storage can be disabled by the browser. */
+      }
+    }
+    publish(next);
+  }
+
   function merge(bookId: string, page: number, stored: SavedAnalysis) {
     const merged = { ...stored };
     for (const item of Object.values(latest.current)) {
@@ -133,5 +148,5 @@ export function useAnalysisSaves() {
     return merged;
   }
 
-  return { pending: Object.values(pending), save, merge, retry };
+  return { pending: Object.values(pending), save, merge, forget, retry };
 }

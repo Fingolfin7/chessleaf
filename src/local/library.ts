@@ -7,6 +7,7 @@ import { WHOLE_CUTOUT, type ArtResult, type BoardResult, type PageResult } from 
 import { positionFen } from "../engine/fen";
 import type { TextLayer } from "../engine/text";
 import { readJson, updateJson, writeJson, type Store } from "./store";
+import { REMOVED, type Removed } from "./sync";
 
 export class ApiError extends Error {
   constructor(
@@ -60,6 +61,25 @@ export type PageRecord = {
   textLayer: TextLayer["kind"];
 };
 
+/** A whole set: every piece a move could put on the board. */
+export const PIECES = ["wK", "wQ", "wR", "wB", "wN", "wP", "bK", "bQ", "bR", "bB", "bN", "bP"];
+/** How far the search for a book's pieces has got, kept so it is never repeated. */
+type PieceSearch = { art: number; failed: number[]; finished?: boolean };
+export type PieceProgress = {
+  /** Pieces with a whole cutout. */
+  found: string[];
+  /** Pieces with no cutout at all. */
+  missing: string[];
+  /** Every cutout so far, by piece. */
+  sprites: Record<string, string>;
+  checked: number;
+  total: number;
+  /** "exhausted": every page was tried and the set is still not whole. "stopped": reading kept failing. */
+  state: "reading" | "complete" | "exhausted" | "stopped";
+};
+/** Unreadable pages in a row that mean something is wrong with more than the pages. */
+const FAILED_IN_A_ROW = 5;
+
 const ID = /^[a-f0-9]{20}$/;
 const DIAGRAM = /^p(\d{1,5})-b(\d{1,3})$/;
 const ROW = /^[1KQRBNPkqrbnp]{8}$/;
@@ -101,6 +121,11 @@ export class LocalLibrary {
   /** Cached pages whose pictures were found on disk this run. */
   private artChecked = new Set<string>();
   private ahead?: { bookId: string; index: number; controller: AbortController; wanted: boolean };
+  private search?: { bookId: string; stop: AbortController; page?: AbortController };
+  /** Engine work the reader is waiting for; the search for pieces steps aside. */
+  private foreground = 0;
+  private hidden = false;
+  private resume: () => void = () => undefined;
 
   constructor(
     private readonly store: Store,
@@ -152,7 +177,8 @@ export class LocalLibrary {
     return opening;
   }
 
-  async importBook(bytes: Uint8Array, name: string): Promise<LibraryBook> {
+  /** ``path`` is where the reader keeps the file, when the device can say. */
+  async importBook(bytes: Uint8Array, name: string, path?: string): Promise<LibraryBook> {
     const extension = (name.split(".").pop() ?? "").toLowerCase();
     if (!FORMATS.has(extension)) throw new ApiError(400, "Choose a PDF, EPUB, or MOBI file.");
     if (!bytes.length) throw new ApiError(400, "This file is empty. Choose another book.");
@@ -166,6 +192,9 @@ export class LocalLibrary {
       throw new ApiError(400, error instanceof EngineError && error.known ? error.message : "Could not read this book. Choose a PDF, EPUB, or unprotected MOBI file.");
     }
     this.open.set(id, Promise.resolve());
+    if (id in (await readJson<Removed>(this.store, REMOVED, {}))) {
+      await updateJson<Removed>(this.store, REMOVED, {}, ({ [id]: _, ...rest }) => rest);
+    }
     if (!(await this.store.exists(source))) await this.store.write(source, bytes);
     const title = opened.title.replace(/_/g, " ");
     const previous = await readJson<BookRecord | null>(this.store, `${this.dir(id)}/book.json`, null);
@@ -178,8 +207,46 @@ export class LocalLibrary {
       source,
       opened: now(),
     };
+    if (path) await writeJson(this.store, `${this.dir(id)}/original.json`, { path });
     await writeJson(this.store, `${this.dir(id)}/book.json`, record);
     return this.publicRecord(record);
+  }
+
+  /** Where the reader opened this book from, if that was recorded on this device. */
+  async originalPath(bookId: string): Promise<string | null> {
+    return (await readJson<{ path?: string }>(this.store, `${this.dir(bookId)}/original.json`, {})).path ?? null;
+  }
+
+  /**
+   * Take a book off this device: its copy, readings, corrections, analysis and
+   * linked passages. Marked as removed first, so a paired device neither loses
+   * its own copy nor sends this one back.
+   */
+  async removeBook(bookId: string) {
+    await this.record(bookId);
+    await updateJson<Removed>(this.store, REMOVED, {}, (removed) => ({ ...removed, [bookId]: now() }));
+    if (this.ahead?.bookId === bookId) this.cancelReadAhead();
+    if (this.search?.bookId === bookId) this.search.stop.abort();
+    // Without its record no new work can start; let what is running finish.
+    await this.store.remove(`${this.dir(bookId)}/book.json`);
+    await Promise.allSettled([...this.locks].filter(([key]) => key.startsWith(`${bookId}:`)).map(([, work]) => work));
+    if (this.open.delete(bookId)) await this.engine.call({ type: "close", bookId }).catch(() => undefined);
+    for (const path of this.artChecked) if (path.startsWith(`${this.dir(bookId)}/`)) this.artChecked.delete(path);
+    await this.clearFolder(bookId);
+    return { removed: true };
+  }
+
+  /** The book is already out of the library; files still in use are left for the next start. */
+  private clearFolder(bookId: string) {
+    return this.store.remove(this.dir(bookId)).catch((error) => console.warn("Some of a removed book's files are still in use.", error));
+  }
+
+  /** Finish removals that were interrupted. */
+  async finishRemovals() {
+    for (const id of Object.keys(await readJson<Removed>(this.store, REMOVED, {}))) {
+      const dir = this.dir(id);
+      if (ID.test(id) && (await this.store.exists(dir)) && !(await this.store.exists(`${dir}/book.json`))) await this.clearFolder(id);
+    }
   }
 
   private async publicRecord(record: BookRecord): Promise<LibraryBook> {
@@ -293,8 +360,114 @@ export class LocalLibrary {
     }
   }
 
+  /** Engine work the reader is waiting for. The search for pieces gives up its page and takes it again later. */
+  private async first<T>(work: () => Promise<T>): Promise<T> {
+    this.foreground++;
+    this.search?.page?.abort();
+    try {
+      return await work();
+    } finally {
+      this.foreground--;
+      this.resume();
+    }
+  }
+
+  /** The search for pieces rests while the app is hidden. */
+  setHidden(hidden: boolean) {
+    this.hidden = hidden;
+    if (hidden) {
+      this.cancelReadAhead(false);
+      this.search?.page?.abort();
+    } else this.resume();
+  }
+
+  /**
+   * Read the book's pages, from ``start`` and round again, until there is a
+   * whole cutout of all twelve pieces. Pages read before are passed over, so
+   * it picks up where it left off. A book that never shows a whole set is gone
+   * through once and then left alone, as are pages that cannot be read.
+   */
+  async findPieces(bookId: string, start: number, onProgress: (progress: PieceProgress) => void, signal?: AbortSignal) {
+    this.search?.stop.abort();
+    const search: NonNullable<typeof this.search> = { bookId, stop: new AbortController() };
+    this.search = search;
+    const stop = () => search.stop.abort();
+    signal?.addEventListener("abort", stop, { once: true });
+    if (signal?.aborted) stop();
+    const stopped = search.stop.signal;
+    stopped.addEventListener("abort", () => (search.page?.abort(), this.resume()), { once: true });
+    const path = `${this.dir(bookId)}/piece-search.json`;
+    try {
+      const { pageCount: total } = await this.record(bookId);
+      const saved = await readJson<PieceSearch | null>(this.store, path, null);
+      const state: PieceSearch = saved?.art === ART_VERSION ? saved : { art: ART_VERSION, failed: [] };
+      const look = async (checked: number, state: PieceProgress["state"]): Promise<PieceProgress> => {
+        const pieces = (await this.bookArtwork(bookId)).pieces ?? {};
+        return {
+          found: PIECES.filter((key) => pieces[key]?.score >= WHOLE_CUTOUT),
+          missing: PIECES.filter((key) => !(key in pieces)),
+          sprites: Object.fromEntries(Object.entries(pieces).map(([key, { file }]) => [key, this.assetPrefix(bookId) + file])),
+          checked,
+          total,
+          state,
+        };
+      };
+      const whole = ({ found }: PieceProgress) => found.length === PIECES.length;
+      if (state.finished || whole(await look(0, "reading"))) return;
+      await this.ensureOpen(bookId);
+      let failures = 0;
+      for (let checked = 0; checked < total; ) {
+        const index = (start + checked) % total;
+        if (state.failed.includes(index) || (await this.store.exists(`${this.dir(bookId)}/page-${index}-v${ART_VERSION}.json`))) {
+          checked++;
+          continue;
+        }
+        const progress = await look(checked, "reading");
+        if (whole(progress)) break;
+        if (stopped.aborted) return;
+        onProgress(progress);
+        while ((this.foreground || this.hidden) && !stopped.aborted) await new Promise<void>((resolve) => (this.resume = resolve));
+        if (stopped.aborted) return;
+        search.page = new AbortController();
+        let read = false;
+        try {
+          read = !(await this.readPage(bookId, index, search.page.signal, false)).warnings.includes(RECOGNITION_FAILED);
+        } catch (error) {
+          if (stopped.aborted) return;
+          // The reader needed the engine; take this page again.
+          if (search.page.signal.aborted) continue;
+          console.debug(`Page ${index + 1} could not be read for its pieces.`, error);
+        } finally {
+          search.page = undefined;
+        }
+        if (stopped.aborted) return;
+        checked++;
+        failures = read ? 0 : failures + 1;
+        if (!read) {
+          state.failed.push(index);
+          await writeJson(this.store, path, state);
+          if (failures === FAILED_IN_A_ROW) return onProgress(await look(checked, "stopped"));
+        }
+      }
+      const progress = await look(total, "complete");
+      if (!whole(progress)) {
+        await writeJson(this.store, path, { ...state, finished: true });
+        progress.state = "exhausted";
+      }
+      if (!stopped.aborted) onProgress(progress);
+    } finally {
+      signal?.removeEventListener("abort", stop);
+      if (this.search === search) this.search = undefined;
+    }
+  }
+
   /** Recognise one page, or return what was recognised before. */
   async processPage(bookId: string, index: number, signal?: AbortSignal): Promise<PageRecord> {
+    return this.readPage(bookId, index, signal, true);
+  }
+
+  /** ``forReader`` is false for the search for pieces, which waits its turn and needs no picture of the page. */
+  private async readPage(bookId: string, index: number, signal: AbortSignal | undefined, forReader: boolean): Promise<PageRecord> {
     if (!ID.test(bookId) || !Number.isInteger(index) || index < 0 || index >= 10000) throw new ApiError(404, "Page not found");
     const dir = this.dir(bookId);
     const cachedPath = `${dir}/page-${index}-v${ART_VERSION}.json`;
@@ -303,12 +476,17 @@ export class LocalLibrary {
       const cached = await readJson<PageRecord | null>(this.store, cachedPath, null);
       if (cached && !cached.warnings.includes(RECOGNITION_FAILED) && (await this.artPresent(bookId, cachedPath, cached))) return cached;
       const imageName = `page-${index}.png`;
-      await this.pageImage(bookId, index, signal);
-      await this.ensureOpen(bookId);
+      const draw = async () => {
+        if (forReader) await this.pageImage(bookId, index, signal);
+        else await this.record(bookId);
+        await this.ensureOpen(bookId);
+        return this.engine.call({ type: "page", bookId, index }, [], signal);
+      };
       let result: PageResult;
       try {
-        result = await this.engine.call({ type: "page", bookId, index }, [], signal);
+        result = await (forReader ? this.first(draw) : draw());
       } catch (error) {
+        if (error instanceof ApiError) throw error;
         signal?.throwIfAborted();
         if (error instanceof EngineError && !error.known) console.error(error);
         throw new ApiError(400, "This page could not be read. Try another page or book.");
@@ -585,7 +763,8 @@ export class LocalLibrary {
     if (saved.rows || !board.unread) this.checkedFen(rows, orientation, turn);
     if (body.rows != null) {
       await this.ensureOpen(bookId);
-      const art = await this.engine.call({ type: "art", bookId, index: page.index, rect: board.rect, rows: body.rows });
+      const rows = body.rows;
+      const art = await this.first(() => this.engine.call({ type: "art", bookId, index: page.index, rect: board.rect, rows }));
       const token = Math.random().toString(16).slice(2, 8);
       const stored = await this.saveArt(bookId, art, `${diagramId}-c${token}`);
       // A position the reader confirmed is the best source of book artwork.

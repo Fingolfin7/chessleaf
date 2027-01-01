@@ -1,6 +1,6 @@
 [package]
 name = "chessleaf"
-version = "0.2.2"
+version = "0.2.3"
 description = "Play the diagrams in your chess books"
 authors = ["Chessleaf"]
 license = "AGPL-3.0-or-later"
@@ -28,4 +28,4 @@ tauri-plugin-http = "2.10"
 tauri-plugin-opener = "2"
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }
+windows-sys = { version = "0.59", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_UI_Shell"] }

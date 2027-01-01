@@ -46,6 +46,8 @@ export class TauriStore implements Store {
   }
 
   async remove(path: string) {
+    // A folder that goes has to be made again before the next write.
+    for (const folder of this.made) if (folder === path || folder.startsWith(`${path}/`)) this.made.delete(folder);
     if (await exists(path, base)) await remove(path, { ...base, recursive: true });
   }
 

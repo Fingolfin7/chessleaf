@@ -1,5 +1,6 @@
 /** The reader's /api requests, answered on the device. */
 import { ApiError, type LocalLibrary } from "./library";
+import type { Originals } from "./originals";
 import type { Store } from "./store";
 
 export type RouteContext = { url: URL; request: Request; params: string[] };
@@ -18,7 +19,7 @@ async function body<T>(request: Request): Promise<T> {
 
 const BOOK = "([a-f0-9]{20})";
 
-export function libraryRoutes(library: LocalLibrary): Route[] {
+export function libraryRoutes(library: LocalLibrary, originals: Originals | null): Route[] {
   return [
     ["GET", /^\/api\/book$/, async () => library.mostRecentBook()],
     ["GET", /^\/api\/books$/, async () => ({ books: await library.listBooks() })],
@@ -29,10 +30,29 @@ export function libraryRoutes(library: LocalLibrary): Route[] {
         const form = await request.formData();
         const file = form.get("file");
         if (!(file instanceof File)) throw new ApiError(400, "Choose a PDF, EPUB, or MOBI file.");
-        return library.importBook(new Uint8Array(await file.arrayBuffer()), file.name || "book.pdf");
+        const path = form.get("path");
+        return library.importBook(new Uint8Array(await file.arrayBuffer()), file.name || "book.pdf", typeof path === "string" ? path : undefined);
       },
     ],
     ["GET", new RegExp(`^/api/books/${BOOK}$`), async ({ params: [id] }) => library.bookMetadata(id)],
+    [
+      "DELETE",
+      new RegExp(`^/api/books/${BOOK}$`),
+      async ({ params: [id], url }) => {
+        await library.record(id);
+        if (url.searchParams.get("file") === "delete") {
+          if (!originals) throw new ApiError(400, "This device cannot delete the file from here.");
+          // The file first: backing out of that leaves the library as it was.
+          if (!(await originals.discard(id, await library.originalPath(id)))) return { removed: false };
+        }
+        return library.removeBook(id);
+      },
+    ],
+    [
+      "GET",
+      new RegExp(`^/api/books/${BOOK}/original$`),
+      async ({ params: [id] }) => ({ deletable: Boolean(originals), path: await library.originalPath(id), bin: originals?.bin ?? null }),
+    ],
     [
       "PUT",
       new RegExp(`^/api/books/${BOOK}/progress$`),
@@ -83,8 +103,8 @@ async function resolveAssets(value: unknown, store: Store, library: LocalLibrary
   return value;
 }
 
-export function createRouter(library: LocalLibrary, store: Store, extra: Route[] = []) {
-  const routes = [...libraryRoutes(library), ...extra];
+export function createRouter(library: LocalLibrary, store: Store, extra: Route[] = [], originals: Originals | null = null) {
+  const routes = [...libraryRoutes(library, originals), ...extra];
   return async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;

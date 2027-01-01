@@ -49,7 +49,7 @@ The [handoff](HANDOFF.md#builds-and-checks) lists the latest local installer and
 2. On Windows, open **Settings** and enable **Let my phone sync with this computer**. If Windows Firewall prompts you, allow access on private networks.
 3. On Android, open **Settings**, choose **Scan the code**, and point the camera at the Windows QR code. To pair manually, enter the computer address and pairing code, then select **Pair and sync**.
 
-Once paired, the phone syncs when Chessleaf opens and when you select **Sync now** while the Windows app is open. Books copy automatically. When both devices change the same reading place, correction, analysis, or passage, the later edit wins.
+Once paired, the phone syncs when Chessleaf opens and when you select **Sync now** while the Windows app is open. Books copy automatically. When both devices change the same reading place, correction, analysis, or passage, the later edit wins. Removing a book on one device leaves it on the other.
 
 ## Optional AI for reading passages
 

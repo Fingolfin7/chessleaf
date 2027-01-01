@@ -15,7 +15,12 @@ import { readJson, updateJson, writeJson, type Store } from "./store";
 /** When a device saw a record change: milliseconds, a tie-breaking counter, and the device. */
 export type Stamp = { t: number; c: number; d: string };
 export type Entry = { stamp: Stamp; hash: string; deleted?: boolean };
-export type Manifest = { device: string; entries: Record<string, Entry> };
+export type Manifest = {
+  device: string;
+  entries: Record<string, Entry>;
+  /** Books the reader took off this device; another device keeps its own copy. */
+  removed?: string[];
+};
 export type SyncRecord = { key: string; entry: Entry; value?: unknown };
 
 /** One side of a sync: this device, or another reached over the network. */
@@ -27,6 +32,10 @@ export interface SyncPeer {
   readFile(path: string): Promise<Uint8Array | null>;
   writeFile(path: string, bytes: Uint8Array): Promise<void>;
 }
+
+/** Books taken off this device, by id, with when. */
+export type Removed = Record<string, number>;
+export const REMOVED = "sync/removed.json";
 
 type State = { device: string; entries: Record<string, Entry> };
 
@@ -148,17 +157,28 @@ export class LocalSync implements SyncPeer {
     return { t, c, d: state.device };
   }
 
-  private async current(): Promise<Kinds> {
+  private removed() {
+    return readJson<Removed>(this.store, REMOVED, {});
+  }
+
+  private async current(removed: Removed): Promise<Kinds> {
     const records: Kinds = {};
-    for (const id of await this.store.list("books")) if (BOOK.test(id)) Object.assign(records, await bookRecords(this.store, id));
+    for (const id of await this.store.list("books")) if (BOOK.test(id) && !(id in removed)) Object.assign(records, await bookRecords(this.store, id));
     return records;
   }
 
   /** Stamp what changed since the last look. */
-  private async scan(): Promise<{ state: State; records: Kinds }> {
+  private async scan(): Promise<{ state: State; records: Kinds; removed: Removed }> {
     const state = await this.state();
-    const records = await this.current();
+    const removed = await this.removed();
+    const records = await this.current(removed);
     let changed = false;
+    // A removed book is forgotten, not marked deleted: deletions would reach the other device's copy.
+    for (const key of Object.keys(state.entries)) {
+      if (!(key.split("/")[1] in removed)) continue;
+      delete state.entries[key];
+      changed = true;
+    }
     for (const [key, value] of Object.entries(records)) {
       const hash = await digest(encoder.encode(canonical(value)));
       const entry = state.entries[key];
@@ -172,13 +192,13 @@ export class LocalSync implements SyncPeer {
       changed = true;
     }
     if (changed) await writeJson(this.store, "sync/state.json", state);
-    return { state, records };
+    return { state, records, removed };
   }
 
   manifest(): Promise<Manifest> {
     return this.serially(async () => {
-      const { state } = await this.scan();
-      return { device: state.device, entries: state.entries };
+      const { state, removed } = await this.scan();
+      return { device: state.device, entries: state.entries, removed: Object.keys(removed) };
     });
   }
 
@@ -191,12 +211,12 @@ export class LocalSync implements SyncPeer {
 
   apply(incoming: SyncRecord[]): Promise<string[]> {
     return this.serially(async () => {
-      const { state } = await this.scan();
+      const { state, removed } = await this.scan();
       const books = new Set<string>();
       const wanted = new Set<string>();
       for (const record of incoming) {
         const [kind, id, item] = record.key.split("/");
-        if (!BOOK.test(id ?? "")) continue;
+        if (!BOOK.test(id ?? "") || id in removed) continue;
         const mine = state.entries[record.key];
         if (mine && !newer(record.entry.stamp, mine.stamp)) continue;
         const value = record.entry.deleted ? undefined : record.value;
@@ -228,7 +248,7 @@ export class LocalSync implements SyncPeer {
       }
       await writeJson(this.store, "sync/state.json", state);
       // Files any kept record needs that are not here yet.
-      const records = await this.current();
+      const records = await this.current(removed);
       for (const [key, value] of Object.entries(records)) {
         for (const path of filesOf(key, value)) if (!(await this.store.exists(path))) wanted.add(path);
       }
@@ -256,8 +276,9 @@ export async function syncWith(local: SyncPeer, remote: SyncPeer, progress: (mes
   const [mine, theirs] = await Promise.all([local.manifest(), remote.manifest()]);
   const ahead = (entry: Entry, other?: Entry) =>
     !other || ((other.hash !== entry.hash || !!other.deleted !== !!entry.deleted) && newer(entry.stamp, other.stamp));
-  const pull = Object.keys(theirs.entries).filter((key) => ahead(theirs.entries[key], mine.entries[key]));
-  const push = Object.keys(mine.entries).filter((key) => ahead(mine.entries[key], theirs.entries[key]));
+  const wants = ({ removed = [] }: Manifest, key: string) => !removed.includes(key.split("/")[1]);
+  const pull = Object.keys(theirs.entries).filter((key) => wants(mine, key) && ahead(theirs.entries[key], mine.entries[key]));
+  const push = Object.keys(mine.entries).filter((key) => wants(theirs, key) && ahead(mine.entries[key], theirs.entries[key]));
   const received = pull.length ? await remote.records(pull) : [];
   const localNeeds = await local.apply(received);
   const sent = push.length ? await local.records(push) : [];

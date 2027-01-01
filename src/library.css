@@ -39,14 +39,20 @@
   display: grid;
   gap: 6px;
 }
-.library-dialog li button {
-  width: 100%;
+.library-dialog li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.library-dialog .library-book {
+  flex: 1;
+  min-width: 0;
   display: grid;
   gap: 2px;
   text-align: left;
   padding: 10px 12px;
 }
-.library-dialog li button[aria-current] {
+.library-dialog .library-book[aria-current] {
   border-color: var(--teal);
   background: var(--surface-2);
 }
@@ -65,6 +71,37 @@
   border-top: 1px solid var(--line);
   display: flex;
   justify-content: flex-end;
+}
+.remove-book {
+  overflow-y: auto;
+}
+.remove-book h2 {
+  overflow-wrap: anywhere;
+  outline: none;
+}
+.remove-book p {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+.remove-book code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.remove-book [role="alert"] {
+  color: var(--danger-text);
+}
+.remove-book-choices {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.remove-book-choices button {
+  padding: 9px 12px;
+}
+.remove-book-choices .danger {
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+  color: var(--danger-text);
 }
 .recent-books {
   margin: 22px auto 0;

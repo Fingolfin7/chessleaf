@@ -133,6 +133,11 @@ export class OpfsStore implements Store {
   async remove(path: string) {
     const [parents, name] = this.split(path);
     const folder = await this.folder(parents, false);
+    for (const [held, url] of this.urls) {
+      if (held !== path && !held.startsWith(`${path}/`)) continue;
+      URL.revokeObjectURL(url);
+      this.urls.delete(held);
+    }
     await folder?.removeEntry(name, { recursive: true }).catch(() => undefined);
   }
 

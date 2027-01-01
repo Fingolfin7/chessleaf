@@ -12,6 +12,7 @@ const paths = {
   books:
     "M4 19.5V5a2 2 0 0 1 2-2h4v18H6a2 2 0 0 1-2-1.5ZM10 3h4v18h-4M14 4l4-1 3 17-4 1Z",
   open: "M12 17V3M7 8l5-5 5 5M5 21h14",
+  trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
   prev: "m15 18-6-6 6-6",
   next: "m9 18 6-6-6-6",
   dockLeft: "M3 4h18v16H3ZM9 4v16",

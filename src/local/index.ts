@@ -3,7 +3,8 @@
  * reader's /api requests are answered here, with no server.
  */
 import { Engine } from "../engine/client";
-import { LocalLibrary } from "./library";
+import { LocalLibrary, type PieceProgress } from "./library";
+import { originalFiles, type Originals } from "./originals";
 import { createRouter, installFetch } from "./router";
 import { passageRoutes } from "./passages";
 import { OpfsStore, type Store } from "./store";
@@ -13,6 +14,7 @@ const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
 
 let library: LocalLibrary | null = null;
 let store: Store | null = null;
+let originals: Originals | null = null;
 
 export async function startLocalLibrary() {
   store = inTauri ? new (await import("./tauriStore")).TauriStore() : new OpfsStore();
@@ -23,10 +25,11 @@ export async function startLocalLibrary() {
     : [{ canHost: false }, null] as const;
   const sync = new SyncService(store, syncPlatform);
   const passages = passageRoutes(library, store, ai ? { httpFetch: ai.tauriHttpFetch, secrets: ai.tauriSecrets } : {});
-  installFetch(createRouter(library, store, [...passages, ...sync.routes()]));
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) library?.cancelReadAhead(false);
-  });
+  if (inTauri) originals = await originalFiles();
+  installFetch(createRouter(library, store, [...passages, ...sync.routes()], originals));
+  library.setHidden(document.hidden);
+  document.addEventListener("visibilitychange", () => library?.setHidden(document.hidden));
+  void library.finishRemovals();
   void sync.start();
 }
 
@@ -37,6 +40,28 @@ export async function localPagePicture(bookId: string, index: number, signal?: A
   return store.url(path);
 }
 
+/** The app's own file picker, which remembers where a book is; undefined where only the browser's is offered. */
+export const pickOriginal = () => originals?.pick;
+
+/** Read through a book until every piece has been cut from it once; quiet when there is nothing left to do. */
+export async function localPieceSearch(bookId: string, start: number, onProgress: (progress: PieceProgress) => void, signal: AbortSignal) {
+  if (!library || !store) return;
+  const files = store;
+  const prefix = library.assetPrefix(bookId);
+  await library
+    .findPieces(
+      bookId,
+      start,
+      async (progress) => {
+        const sprites = await Promise.all(
+          Object.entries(progress.sprites).map(async ([key, path]) => [key, await files.url(`books/${bookId}/assets/${path.slice(prefix.length)}`).catch(() => "")]),
+        );
+        if (!signal.aborted) onProgress({ ...progress, sprites: Object.fromEntries(sprites.filter(([, url]) => url)) });
+      },
+      signal,
+    )
+    .catch((error) => console.debug("The search for this book's pieces stopped.", error));
+}
 
 /** Recognise one page in advance after the reader pauses on the current page. */
 export function localReadAhead(bookId: string, index: number) {

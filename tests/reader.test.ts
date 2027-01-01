@@ -132,6 +132,47 @@ test("imported books and reading progress survive reload in OPFS", async ({
   );
   await expect(page.getByRole("button", { name: "Open a book" })).toBeEnabled();
 });
+test("a book is searched for its pieces once, and can be removed", async ({
+  page,
+}) => {
+  const book = new PDFDocument();
+  for (let index = 0; index < 2; index++) {
+    book.insertPage(-1, book.addPage([0, 0, 300, 400], 0, {}, ""));
+  }
+  const pdf = book.saveToBuffer("");
+  const bytes = Buffer.from(pdf.asUint8Array());
+  pdf.destroy();
+  book.destroy();
+
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Choose a book" })).toBeVisible();
+  await page.locator("input[type=file]").setInputFiles({
+    name: "Blank.pdf",
+    mimeType: "application/pdf",
+    buffer: bytes,
+  });
+  const notice = page.getByRole("region", { name: "Book pieces" });
+  await expect(notice).toContainText("No readable diagrams were found", {
+    timeout: 30000,
+  });
+  await page.reload();
+  await expect(page.locator(".book-page:not(.is-loading)")).toBeVisible({
+    timeout: 30000,
+  });
+  await expect(notice).toBeHidden();
+
+  await page.getByRole("button", { name: "Your books" }).click();
+  const remove = page.getByRole("button", { name: "Remove Blank" });
+  await remove.click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await remove.click();
+  await page.getByRole("button", { name: "Remove from Chessleaf only" }).click();
+  await expect(remove).toBeHidden();
+  await page.getByRole("button", { name: "Close" }).click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Choose a book" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Your books" })).toBeHidden();
+});
 test("AI settings can save and clear a device key without a provider request", async ({ page }) => {
   const providerRequests: string[] = [];
   await page.route(/^https:\/\/(?:api\.openai\.com|auth\.openai\.com|chatgpt\.com)\//, (route) => {
